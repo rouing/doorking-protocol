@@ -15,10 +15,12 @@ import {
   CLIENT_CONN_TYPES,
   CONN_TYPES,
   DIRECT_CONN_TYPES,
+  GATE_SETTING_KINDS,
   SOAP_CONN_TYPES,
   SYSTEM_FAMILIES,
   isClientConnType,
   isDirectConnType,
+  isGateSettingKind,
   isSoapConnType,
   isSystemFamily,
 } from '../src/contracts.ts';
@@ -46,6 +48,11 @@ test('contracts guards partition CONN_TYPES and validate SYSTEM_FAMILIES', () =>
   assert.equal(isClientConnType(undefined), false);
   for (const family of SYSTEM_FAMILIES) assert.equal(isSystemFamily(family), true);
   assert.equal(isSystemFamily('series99'), false);
+  for (const kind of GATE_SETTING_KINDS) assert.equal(isGateSettingKind(kind), true);
+  for (const expected of ['time', 'monthDay', 'bitMask', 'floorMask']) {
+    assert.equal(isGateSettingKind(expected), true);
+  }
+  assert.equal(isGateSettingKind('unknownKind'), false);
 });
 
 test('board-1812 geometry constants are consistent and browser-safe', () => {

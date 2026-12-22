@@ -66,16 +66,27 @@ export type MemPlus = 'Y' | 'N';
 /** A `names.bin` area-code mode: 10 or 255 area codes. */
 export type AreaCodeMode = 10 | 255;
 
-export type GateSettingKind =
-  | 'text'
-  | 'number'
-  | 'bool'
-  | 'enum'
-  | 'timeRange'
-  | 'dayMask'
-  | 'relayMask'
-  | 'date'
-  | 'device';
+export const GATE_SETTING_KINDS = [
+  'text',
+  'number',
+  'bool',
+  'enum',
+  'timeRange',
+  'dayMask',
+  'relayMask',
+  'date',
+  'device',
+  'time',
+  'monthDay',
+  'bitMask',
+  'floorMask',
+] as const;
+
+export type GateSettingKind = (typeof GATE_SETTING_KINDS)[number];
+
+/** True when `value` is a recognized DoorKing gate setting kind. */
+export const isGateSettingKind = (value: unknown): value is GateSettingKind =>
+  (GATE_SETTING_KINDS as readonly unknown[]).includes(value);
 
 export interface GateSettingOption {
   value: string;

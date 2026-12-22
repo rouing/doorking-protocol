@@ -1,6 +1,6 @@
 {
   "name": "@rouing/doorking-protocol",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Shared DoorKing Series 30 & Series 1812 wire stream protocols, board geometry constants, and API contract types.",
   "type": "module",
   "engines": {
