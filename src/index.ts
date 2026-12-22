@@ -5,6 +5,7 @@
  */
 
 export * from './board-1812.ts';
+export * from './bridge-host.ts';
 export * from './contracts.ts';
 export * from './series30-stream.ts';
 export * from './series1812-stream.ts';
