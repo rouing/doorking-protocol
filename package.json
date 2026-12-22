@@ -1,0 +1,59 @@
+{
+  "name": "@rouing/doorking-protocol",
+  "version": "1.0.0",
+  "description": "Shared DoorKing Series 30 & Series 1812 wire stream protocols, board geometry constants, and API contract types.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rouing/doorking-protocol.git"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "license": "MIT",
+  "files": [
+    "dist/",
+    "LICENSE",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./series30": {
+      "types": "./dist/series30-stream.d.ts",
+      "import": "./dist/series30-stream.js"
+    },
+    "./series1812": {
+      "types": "./dist/series1812-stream.d.ts",
+      "import": "./dist/series1812-stream.js"
+    },
+    "./board-1812": {
+      "types": "./dist/board-1812.d.ts",
+      "import": "./dist/board-1812.js"
+    },
+    "./stream-utils": {
+      "types": "./dist/stream-utils.d.ts",
+      "import": "./dist/stream-utils.js"
+    },
+    "./contracts": {
+      "types": "./dist/contracts.d.ts",
+      "import": "./dist/contracts.js"
+    }
+  },
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "node --test",
+    "prepublishOnly": "npm run clean && npm run build && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}
