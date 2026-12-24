@@ -60,15 +60,15 @@ npm install @rouing/doorking-protocol
 
 All 7 subpath exports from `package.json`:
 
-| Subpath | Source | Purpose |
-| --- | --- | --- |
-| `.` | `src/index.ts` | Re-exports all modules below. |
-| `./series30` | `src/series30-stream.ts` | Series 30/4E raw byte-stream protocol (`ByteStream`, `StreamFactory`, `Series30Error`, `DEFAULT_SERIES30_TIMING`, `S30`, `handshake`, `pullResidentsImage`, `pullTransactionsImage`, `sendResidentsImage`, `getRelayCodes`, `setRelayCodes`, clock/relay encoders, and `series30VerifyIgnore`). |
-| `./series1812` | `src/series1812-stream.ts` | DoorKing 1812 Access Plus framed protocol (`Series1812Error`, `DEFAULT_SERIES1812_TIMING`, `S1812`, `checksum1812`, `encodeClock1812`, `encodeFrame1812`, `parseHandshake1812`, `handshake1812`, `pullResidents1812`, `pullTransactions1812`, `sendResidents1812`, and `series1812VerifyIgnore`). |
-| `./board-1812` | `src/board-1812.ts` | Numeric and tuple constants for `data1812.bin` (`SERIES1812_IMAGE_SIZE`, `DATA1812_BLOCK_SIZE`, `DATA1812_BLOCK_COUNT`, `TROUBLESHOOTING_OFFSET`, `TROUBLESHOOTING_SIZE`, `VERIFY_IGNORE_1812`) plus `MIN_CARD_NUMBER` / `MAX_CARD_NUMBER`. |
-| `./bridge-host` | `src/bridge-host.ts` | Shared ESP32-P4 Serial Bridge (`DC-1`) validators (`BRIDGE_WS_PATH`, `BRIDGE_URL_HOST_MAX`, `BRIDGE_HOST_MAX_LEN`, `parseBridgeAuthority`, `isValidBridgeHost`, `extractBridgeHostFromWssUrl`, `isValidBridgeWssUrl`, `hostOf`). Exports transitional `isValidBridgeWssUrl` alongside `isValidBridgeHost`. |
-| `./stream-utils` | `src/stream-utils.ts` | Low-level helpers (`hexByte`, `checkAborted`, `sleepAbortable`, `concatBytes`). |
-| `./contracts` | `src/contracts.ts` | Connection-type and system-family lists/guards (`CONN_TYPES`, `isDirectConnType`, `isSoapConnType`, `isClientConnType`, `SYSTEM_FAMILIES`, `isSystemFamily`) and API types (`GateCapabilities`, `GateInfo`, `BoardInfo`, `Job`, `SendDiffItem`, `ApiKeyScope`). |
+| Subpath          | Source                     | Purpose                                                                                                                                                                                                                                                                                                    |
+| ---------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.`              | `src/index.ts`             | Re-exports all modules below.                                                                                                                                                                                                                                                                              |
+| `./series30`     | `src/series30-stream.ts`   | Series 30/4E raw byte-stream protocol (`ByteStream`, `StreamFactory`, `Series30Error`, `DEFAULT_SERIES30_TIMING`, `S30`, `handshake`, `pullResidentsImage`, `pullTransactionsImage`, `sendResidentsImage`, `getRelayCodes`, `setRelayCodes`, clock/relay encoders, and `series30VerifyIgnore`).            |
+| `./series1812`   | `src/series1812-stream.ts` | DoorKing 1812 Access Plus framed protocol (`Series1812Error`, `DEFAULT_SERIES1812_TIMING`, `S1812`, `checksum1812`, `encodeClock1812`, `encodeFrame1812`, `parseHandshake1812`, `handshake1812`, `pullResidents1812`, `pullTransactions1812`, `sendResidents1812`, and `series1812VerifyIgnore`).          |
+| `./board-1812`   | `src/board-1812.ts`        | Numeric and tuple constants for `data1812.bin` (`SERIES1812_IMAGE_SIZE`, `DATA1812_BLOCK_SIZE`, `DATA1812_BLOCK_COUNT`, `TROUBLESHOOTING_OFFSET`, `TROUBLESHOOTING_SIZE`, `VERIFY_IGNORE_1812`) plus `MIN_CARD_NUMBER` / `MAX_CARD_NUMBER`.                                                                |
+| `./bridge-host`  | `src/bridge-host.ts`       | Shared ESP32-P4 Serial Bridge (`DC-1`) validators (`BRIDGE_WS_PATH`, `BRIDGE_URL_HOST_MAX`, `BRIDGE_HOST_MAX_LEN`, `parseBridgeAuthority`, `isValidBridgeHost`, `extractBridgeHostFromWssUrl`, `isValidBridgeWssUrl`, `hostOf`). Exports transitional `isValidBridgeWssUrl` alongside `isValidBridgeHost`. |
+| `./stream-utils` | `src/stream-utils.ts`      | Low-level helpers (`hexByte`, `checkAborted`, `sleepAbortable`, `concatBytes`).                                                                                                                                                                                                                            |
+| `./contracts`    | `src/contracts.ts`         | Connection-type and system-family lists/guards (`CONN_TYPES`, `isDirectConnType`, `isSoapConnType`, `isClientConnType`, `SYSTEM_FAMILIES`, `isSystemFamily`) and API types (`GateCapabilities`, `GateInfo`, `BoardInfo`, `Job`, `SendDiffItem`, `ApiKeyScope`).                                            |
 
 ## Usage
 
@@ -119,13 +119,13 @@ npm run build
 npm test
 ```
 
-| Script | Command | Description |
-| --- | --- | --- |
-| `clean` | `rm -rf dist` | Removes compiled output. |
-| `build` | `tsc -p tsconfig.json` | Emits JS, `.d.ts`, declaration maps, and source maps to `dist/`. |
-| `typecheck` | `tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json` | Type-checks library and test configurations. |
-| `test` | `node --test` | Runs tests with Node's built-in test runner. |
-| `prepublishOnly` | `npm run clean && npm run build && npm test` | Cleans, builds, and runs tests before `npm publish`. |
+| Script           | Command                                                      | Description                                                      |
+| ---------------- | ------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `clean`          | `rm -rf dist`                                                | Removes compiled output.                                         |
+| `build`          | `tsc -p tsconfig.json`                                       | Emits JS, `.d.ts`, declaration maps, and source maps to `dist/`. |
+| `typecheck`      | `tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json` | Type-checks library and test configurations.                     |
+| `test`           | `node --test`                                                | Runs tests with Node's built-in test runner.                     |
+| `prepublishOnly` | `npm run clean && npm run build && npm test`                 | Cleans, builds, and runs tests before `npm publish`.             |
 
 Pushes to `main` run `verify` (`npm ci`, `npm run typecheck`, `npm run build`, `npm test`) in `.github/workflows/publish.yml` on Node 24. Pushing a `v*` tag (or dispatching the workflow manually) runs `verify` and publishes `@rouing/doorking-protocol` to `https://npm.pkg.github.com`.
 
@@ -135,15 +135,15 @@ Issues and pull requests are welcome. Before opening a pull request, run `npm ru
 
 ## Related Repositories
 
-| Repository | Description |
-| --- | --- |
-| [`rouing/doorking-api`](https://github.com/rouing/doorking-api) | Headless Fastify REST API, PostgreSQL 18 store, DKS Cloud SOAP & direct transports, Series 30 / 4E / 1812 binary codecs, and OpenAPI docs |
-| [`rouing/doorking-webui`](https://github.com/rouing/doorking-webui) | React 19 + Material 3 (`floor/material`) + Vite 8 PWA with Web Serial (`local_serial`) and live bridge provisioning |
-| [`rouing/doorking-mcp`](https://github.com/rouing/doorking-mcp) | REST-backed MCP server (`@rouing/doorking-mcp`) with stdio & Streamable HTTP, OAuth 2.1, and per-relay scopes |
-| [`rouing/doorking-android`](https://github.com/rouing/doorking-android) | Native Kotlin + Jetpack Compose Material 3 app for Android, Wear OS widgets, Android Auto, and AppFunctions |
-| [`rouing/doorking-win`](https://github.com/rouing/doorking-win) | Native Windows 11 WinUI 3 + Windows App SDK + .NET 10 desktop client (ARM64 & x64) |
-| [`rouing/doorking-lora-bridge`](https://github.com/rouing/doorking-lora-bridge) | ESP32-P4 Rev 3.x RS-232/LoRa USB-to-WSS bridge firmware (ESP-IDF v6.1.1; `p4-eth`, `p4-wifi6`, `p4-nano`) |
-| [`rouing/doorking-docker`](https://github.com/rouing/doorking-docker) | Public Docker Compose + Caddy On-Demand TLS deployment consuming multi-arch GHCR images |
+| Repository                                                                      | Description                                                                                                                               |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| [`rouing/doorking-api`](https://github.com/rouing/doorking-api)                 | Headless Fastify REST API, PostgreSQL 18 store, DKS Cloud SOAP & direct transports, Series 30 / 4E / 1812 binary codecs, and OpenAPI docs |
+| [`rouing/doorking-webui`](https://github.com/rouing/doorking-webui)             | React 19 + Material 3 (`floor/material`) + Vite 8 PWA with Web Serial (`local_serial`) and live bridge provisioning                       |
+| [`rouing/doorking-mcp`](https://github.com/rouing/doorking-mcp)                 | REST-backed MCP server (`@rouing/doorking-mcp`) with stdio & Streamable HTTP, OAuth 2.1, and per-relay scopes                             |
+| [`rouing/doorking-android`](https://github.com/rouing/doorking-android)         | Native Kotlin + Jetpack Compose Material 3 app for Android, Wear OS widgets, Android Auto, and AppFunctions                               |
+| [`rouing/doorking-win`](https://github.com/rouing/doorking-win)                 | Native Windows 11 WinUI 3 + Windows App SDK + .NET 10 desktop client (ARM64 & x64)                                                        |
+| [`rouing/doorking-lora-bridge`](https://github.com/rouing/doorking-lora-bridge) | ESP32-P4 Rev 3.x RS-232/LoRa USB-to-WSS bridge firmware (ESP-IDF v6.1.1; `p4-eth`, `p4-wifi6`, `p4-nano`)                                 |
+| [`rouing/doorking-docker`](https://github.com/rouing/doorking-docker)           | Public Docker Compose + Caddy On-Demand TLS deployment consuming multi-arch GHCR images                                                   |
 
 ## Disclaimer
 
@@ -153,4 +153,4 @@ DoorKing Gate Manager is an independent open-source project and is not affiliate
 
 Licensed under the [MIT License](LICENSE).
 
-*Last reviewed: 2026-12-22*
+_Last reviewed: 2026-12-22_

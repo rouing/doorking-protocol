@@ -22,7 +22,9 @@ export const TROUBLESHOOTING_OFFSET = 0x17d4;
 export const TROUBLESHOOTING_SIZE = 21;
 
 /** Read-only opcode-`0x19` diagnostic tail excluded during post-send verification (`[start, end)`). */
-export const VERIFY_IGNORE_1812: readonly (readonly [number, number])[] = [[TROUBLESHOOTING_OFFSET, TROUBLESHOOTING_OFFSET + TROUBLESHOOTING_SIZE]];
+export const VERIFY_IGNORE_1812: readonly (readonly [number, number])[] = [
+  [TROUBLESHOOTING_OFFSET, TROUBLESHOOTING_OFFSET + TROUBLESHOOTING_SIZE],
+];
 
 /** Cross-family card/device number bounds (`0x0000..0xFF7D`; `0xFF7E..0xFFFF` are reserved board status events). */
 export const MIN_CARD_NUMBER = 0;

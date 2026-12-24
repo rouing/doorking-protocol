@@ -51,8 +51,14 @@ test('parseBridgeAuthority & isValidBridgeHost enforce DC-1 length, port, and ch
 });
 
 test('extractBridgeHostFromWssUrl, isValidBridgeWssUrl, and hostOf normalize valid inputs cleanly', () => {
-  assert.equal(extractBridgeHostFromWssUrl('wss://Bridge.Example.TEST/api/bridge/v1'), 'bridge.example.test');
-  assert.equal(extractBridgeHostFromWssUrl('wss://bridge.example.test:443/api/bridge/v1'), 'bridge.example.test');
+  assert.equal(
+    extractBridgeHostFromWssUrl('wss://Bridge.Example.TEST/api/bridge/v1'),
+    'bridge.example.test',
+  );
+  assert.equal(
+    extractBridgeHostFromWssUrl('wss://bridge.example.test:443/api/bridge/v1'),
+    'bridge.example.test',
+  );
   assert.equal(isValidBridgeWssUrl('wss://bridge.example.test/api/bridge/v1'), true);
   assert.equal(isValidBridgeWssUrl('https://bridge.example.test/api/bridge/v1'), false);
   assert.equal(isValidBridgeWssUrl('wss://bridge.example.test/wrong'), false);

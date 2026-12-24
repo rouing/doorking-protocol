@@ -14,10 +14,17 @@ export function checkAborted(signal: AbortSignal | undefined, makeError: () => E
 }
 
 /** ES2023-safe abortable delay that rejects with `makeError()` when `signal` aborts. */
-export function sleepAbortable(ms: number, signal: AbortSignal | undefined, makeError: () => Error): Promise<void> {
+export function sleepAbortable(
+  ms: number,
+  signal: AbortSignal | undefined,
+  makeError: () => Error,
+): Promise<void> {
   if (signal?.aborted) return Promise.reject(makeError());
   const delay = Math.max(0, ms);
-  if (!signal) return new Promise((resolve) => { setTimeout(resolve, delay); });
+  if (!signal)
+    return new Promise((resolve) => {
+      setTimeout(resolve, delay);
+    });
   return new Promise((resolve, reject) => {
     const onAbort = () => {
       clearTimeout(timer);

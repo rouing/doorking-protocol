@@ -23,7 +23,12 @@ export function parseBridgeAuthority(authority: string): string | null {
     const code = authority.charCodeAt(i);
     if (code <= 0x20 || code === 0x7f) return null;
   }
-  if (authority.includes('/') || authority.includes('?') || authority.includes('#') || authority.includes('@')) {
+  if (
+    authority.includes('/') ||
+    authority.includes('?') ||
+    authority.includes('#') ||
+    authority.includes('@')
+  ) {
     return null;
   }
   const colonIdx = authority.indexOf(':');
@@ -31,7 +36,8 @@ export function parseBridgeAuthority(authority: string): string | null {
   const rawHost = colonIdx === -1 ? authority : authority.slice(0, colonIdx);
   if (rawHost.length === 0 || rawHost.length >= BRIDGE_URL_HOST_MAX) return null;
   const host = rawHost.length > 1 && rawHost.endsWith('.') ? rawHost.slice(0, -1) : rawHost;
-  if (host.startsWith('.') || host.startsWith('-') || host.endsWith('.') || host.endsWith('-')) return null;
+  if (host.startsWith('.') || host.startsWith('-') || host.endsWith('.') || host.endsWith('-'))
+    return null;
   if (!BRIDGE_HOST_CHAR_RE.test(host) || host.includes('..')) return null;
   if (colonIdx !== -1 && authority.slice(colonIdx + 1) !== '443') return null;
   return host.toLowerCase();

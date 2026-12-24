@@ -6,7 +6,12 @@
  */
 
 /** How the gate is reached through DKS Cloud (DoorKing32's DKS communication types). */
-export const SOAP_CONN_TYPES = ['dks_cellular', 'dks_data_ip', 'dks_voip', 'im_server_modem'] as const;
+export const SOAP_CONN_TYPES = [
+  'dks_cellular',
+  'dks_data_ip',
+  'dks_voip',
+  'im_server_modem',
+] as const;
 /** Direct links from the server (DoorKing32's "Network", "RS-232 Direct", and ESP32 Serial Bridge). */
 export const DIRECT_CONN_TYPES = ['network_tcp', 'rs232', 'serial_bridge'] as const;
 /** Client-bridged links (e.g. desktop browser Web Serial API): transfers run through `/local-sync/*` leases. */
@@ -49,12 +54,37 @@ export interface BoardInfo {
 }
 
 /** A gate's board model, as a gate admin enters it (Series 30: 1833-1838; Series 4E: 1803PC-1818; none on 1812). */
-export type BoardModel = '1833' | '1834' | '1835' | '1837' | '1838' | '1803PC' | '1815' | '1817' | '1818';
+export type BoardModel =
+  '1833' | '1834' | '1835' | '1837' | '1838' | '1803PC' | '1815' | '1817' | '1818';
 
 /** A board revision letter ('Z' stands for "Z or higher"). */
 export type BoardRevision =
-  | 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M'
-  | 'N' | 'O' | 'P' | 'Q' | 'R' | 'S' | 'T' | 'U' | 'V' | 'W' | 'X' | 'Y' | 'Z';
+  | 'A'
+  | 'B'
+  | 'C'
+  | 'D'
+  | 'E'
+  | 'F'
+  | 'G'
+  | 'H'
+  | 'I'
+  | 'J'
+  | 'K'
+  | 'L'
+  | 'M'
+  | 'N'
+  | 'O'
+  | 'P'
+  | 'Q'
+  | 'R'
+  | 'S'
+  | 'T'
+  | 'U'
+  | 'V'
+  | 'W'
+  | 'X'
+  | 'Y'
+  | 'Z';
 
 /** Whether a Series 4E board has MemPLUS ('Y' = On, 'N' = Off), the two values DoorKing32 sends. */
 export type MemPlus = 'Y' | 'N';
@@ -211,10 +241,18 @@ export type SendChange = SendDiffItem;
 
 export type ApiKeyScope =
   | 'gate:read'
-  | 'directory:read' | 'directory:write'
-  | 'transactions:read' | 'insights:read' | 'history:read'
-  | 'settings:read' | 'settings:write'
-  | 'gate:pull' | 'gate:send'
-  | 'relays:read' | 'relays:trigger'
-  | 'schedules:read' | 'schedules:write'
-  | 'cameras:read' | 'cameras:write';
+  | 'directory:read'
+  | 'directory:write'
+  | 'transactions:read'
+  | 'insights:read'
+  | 'history:read'
+  | 'settings:read'
+  | 'settings:write'
+  | 'gate:pull'
+  | 'gate:send'
+  | 'relays:read'
+  | 'relays:trigger'
+  | 'schedules:read'
+  | 'schedules:write'
+  | 'cameras:read'
+  | 'cameras:write';

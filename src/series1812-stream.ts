@@ -26,7 +26,11 @@ import {
 } from './board-1812.ts';
 import type { BoardInfo } from './contracts.ts';
 import type { ByteStream, StreamFactory } from './series30-stream.ts';
-import { checkAborted as assertNotAborted, hexByte as hex, sleepAbortable } from './stream-utils.ts';
+import {
+  checkAborted as assertNotAborted,
+  hexByte as hex,
+  sleepAbortable,
+} from './stream-utils.ts';
 
 export {
   DATA1812_BLOCK_COUNT,
@@ -169,7 +173,8 @@ const bcd = (value: number): number => ((Math.floor(value / 10) % 10) << 4) | (v
 const byteAt = (bytes: Uint8Array, index: number): number => bytes[index] ?? 0;
 const abortedError1812 = () => new Series1812Error('Transfer aborted', false);
 const checkAborted = (signal?: AbortSignal): void => assertNotAborted(signal, abortedError1812);
-const sleep = (ms: number, signal?: AbortSignal): Promise<void> => sleepAbortable(ms, signal, abortedError1812);
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  sleepAbortable(ms, signal, abortedError1812);
 
 // Validates a 4-digit decimal Master Code (`^\d{4}$`).
 function parseMasterCode(code: string): number {
@@ -202,7 +207,11 @@ export function encodeClock1812(date: Date): Uint8Array {
 }
 
 // Encodes an outbound 1812 frame `[seq, op, totalLen, ...payload]` where `totalLen = 3 + payload.length` (`FUN_0041dff0`).
-export function encodeFrame1812(seq: number, op: number, payload: Uint8Array = new Uint8Array(0)): Uint8Array {
+export function encodeFrame1812(
+  seq: number,
+  op: number,
+  payload: Uint8Array = new Uint8Array(0),
+): Uint8Array {
   const totalLen = HEADER_LEN + payload.length;
   const frame = new Uint8Array(totalLen);
   frame[0] = seq;
@@ -216,7 +225,9 @@ export function encodeFrame1812(seq: number, op: number, payload: Uint8Array = n
 // accepted (the caller logs a warning for IDs other than 1971) but the compatibility code must be `AA` (non-retryable).
 export function parseHandshake1812(reply: Uint8Array): BoardInfo {
   if (reply.length !== HANDSHAKE_REPLY_LEN) {
-    throw new Series1812Error(`Expected ${HANDSHAKE_REPLY_LEN}-byte handshake reply, got ${reply.length}`);
+    throw new Series1812Error(
+      `Expected ${HANDSHAKE_REPLY_LEN}-byte handshake reply, got ${reply.length}`,
+    );
   }
   const ascii = new TextDecoder('latin1').decode(reply.subarray(HEADER_LEN, HANDSHAKE_REPLY_LEN));
   const boardIdText = ascii.slice(0, 4);
@@ -231,7 +242,10 @@ export function parseHandshake1812(reply: Uint8Array): BoardInfo {
   }
   const compatSuffix = ascii.slice(7, 9);
   if (compatSuffix !== COMPAT_SUFFIX_1812) {
-    throw new Series1812Error(`Board reports compatibility code "${compatSuffix}" (expected "${COMPAT_SUFFIX_1812}")`, false);
+    throw new Series1812Error(
+      `Board reports compatibility code "${compatSuffix}" (expected "${COMPAT_SUFFIX_1812}")`,
+      false,
+    );
   }
   return { boardId, fwRev, compatSuffix };
 }
@@ -244,7 +258,12 @@ export function series1812VerifyIgnore(): Record<string, Array<[number, number]>
 }
 
 // Reads exactly `count` bytes from `stream`, failing with Series1812Error on timeout or abort.
-async function readExact(stream: ByteStream, count: number, timeoutMs: number, signal?: AbortSignal): Promise<Uint8Array> {
+async function readExact(
+  stream: ByteStream,
+  count: number,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
   const out = new Uint8Array(count);
   let got = 0;
   while (got < count) {
@@ -262,7 +281,12 @@ async function readExact(stream: ByteStream, count: number, timeoutMs: number, s
 }
 
 // Drops stale bytes until the link stays quiet for `preFlushMs`.
-async function preFlush(stream: ByteStream, t: Series1812Timing, log: (line: string) => void, signal?: AbortSignal): Promise<void> {
+async function preFlush(
+  stream: ByteStream,
+  t: Series1812Timing,
+  log: (line: string) => void,
+  signal?: AbortSignal,
+): Promise<void> {
   for (let round = 0; round < 30; round++) {
     checkAborted(signal);
     const junk = await stream.read(READ_CHUNK, t.preFlushMs);
@@ -297,7 +321,10 @@ class FrameSession {
   }
 
   // Reads a framed reply and validates per `FUN_004916d0`: `reply[2] === expectedLen`, `reply[1] === 0x16` resets counter to `1`.
-  async readReply(expectedLen: number, timeoutMs = this.timing.frameTimeoutMs): Promise<ReplyFrame> {
+  async readReply(
+    expectedLen: number,
+    timeoutMs = this.timing.frameTimeoutMs,
+  ): Promise<ReplyFrame> {
     const header = await readExact(this.stream, HEADER_LEN, timeoutMs, this.signal);
     const statusOp = byteAt(header, 1);
     const wireLen = byteAt(header, 2);
@@ -345,7 +372,12 @@ class FrameSession {
   }
 
   // Sends a single-command frame and reads a reply of `expectedLen`, retrying on `0x16` NAK (up to `maxAttempts`).
-  async exchange(op: number, payload: Uint8Array | undefined, expectedLen: number, maxAttempts = 4): Promise<Uint8Array> {
+  async exchange(
+    op: number,
+    payload: Uint8Array | undefined,
+    expectedLen: number,
+    maxAttempts = 4,
+  ): Promise<Uint8Array> {
     let lastError: Error = new Series1812Error(`Command ${hex(op)} failed`);
     for (let attempt = 1; attempt <= Math.max(1, maxAttempts); attempt++) {
       try {
@@ -356,7 +388,9 @@ class FrameSession {
           lastError = new Series1812Error(`Command ${hex(op)} received NAK (0x16)`);
           continue;
         }
-        lastError = new Series1812Error(`Command ${hex(op)} length mismatch (expected ${expectedLen}, got ${byteAt(reply.frame, 2)})`);
+        lastError = new Series1812Error(
+          `Command ${hex(op)} length mismatch (expected ${expectedLen}, got ${byteAt(reply.frame, 2)})`,
+        );
         throw lastError;
       } catch (err) {
         if (this.signal?.aborted || (err instanceof Series1812Error && !err.retryable)) throw err;
@@ -473,13 +507,18 @@ class FrameSession {
     try {
       await this.sendFrame(S1812.DISCONNECT);
       if (this.timing.disconnectDelayMs > 0) await sleep(this.timing.disconnectDelayMs);
-    } catch { /* link already gone */ }
+    } catch {
+      /* link already gone */
+    }
     await this.stream.close().catch(() => {});
   }
 }
 
 // Performs `0x17` handshake, then `0x09 00 00` -> `0x02`/`0x04` -> `0x0D` (`0x48` net / `0x40` serial) + `0x0F` -> Master Code LE -> trailing `0x02` (`FUN_0049cb60`).
-async function authenticateSession(frame: FrameSession, options: Series1812Options): Promise<BoardInfo> {
+async function authenticateSession(
+  frame: FrameSession,
+  options: Series1812Options,
+): Promise<BoardInfo> {
   const expectedCode = parseMasterCode(options.masterCode);
   const log = options.onStatus ?? (() => {});
   const isSerial = options.mode === 'serial';
@@ -507,7 +546,9 @@ async function authenticateSession(frame: FrameSession, options: Series1812Optio
   if (!info) throw lastHandshakeError;
   log(`Board ${info.boardId} fw ${String(info.fwRev).padStart(3, '0')}${info.compatSuffix}`);
   if (info.boardId !== KNOWN_SYSTEM_ID_1812) {
-    log(`Warning: system ID ${info.boardId} is not the known ${KNOWN_SYSTEM_ID_1812}; continuing as DoorKing's own software does`);
+    log(
+      `Warning: system ID ${info.boardId} is not the known ${KNOWN_SYSTEM_ID_1812}; continuing as DoorKing's own software does`,
+    );
   }
 
   let lastAuthError: Error = new Series1812Error('Master code authentication failed');
@@ -550,7 +591,9 @@ async function setClockAndFinalize(frame: FrameSession, options: Series1812Optio
       const reply = await frame.readReply(CLOCK_REPLY_LEN, frame.timing.frameTimeoutMs);
       const elapsedMs = Date.now() - startedAt;
       if (elapsedMs > frame.timing.clockTimeoutMs) {
-        lastError = new Series1812Error(`Set Clock reply exceeded ${frame.timing.clockTimeoutMs} ms`);
+        lastError = new Series1812Error(
+          `Set Clock reply exceeded ${frame.timing.clockTimeoutMs} ms`,
+        );
         continue;
       }
       const replyOp = byteAt(reply.frame, 1);
@@ -582,7 +625,8 @@ async function transferBlocks(
     transferOne: (blockIndex: number) => Promise<boolean>;
   },
 ): Promise<void> {
-  const { startOp, baseAddr, blockCount, endRewindBlocks, label, log, onProgress, transferOne } = params;
+  const { startOp, baseAddr, blockCount, endRewindBlocks, label, log, onProgress, transferOne } =
+    params;
   const expectedEndAddr = baseAddr + blockCount * DATA1812_BLOCK_SIZE;
 
   await frame.exchange(startOp, undefined, ACK_REPLY_LEN, 5);
@@ -602,7 +646,9 @@ async function transferBlocks(
       }
       rewinds++;
       if (rewinds > MAX_REWINDS) {
-        throw new Series1812Error(`End address mismatch on ${label} (expected ${hex(expectedEndAddr)}, got ${hex(endAddr)})`);
+        throw new Series1812Error(
+          `End address mismatch on ${label} (expected ${hex(expectedEndAddr)}, got ${hex(endAddr)})`,
+        );
       }
       block = Math.max(0, block - endRewindBlocks);
       log(`End address mismatch on ${label}; rewinding ${endRewindBlocks} blocks`);
@@ -620,7 +666,9 @@ async function transferBlocks(
     if (!ok) {
       recoveries++;
       if (recoveries > frame.timing.blockRetries) {
-        throw new Series1812Error(`Failed transferring ${label} block ${block} after ${recoveries} recoveries`);
+        throw new Series1812Error(
+          `Failed transferring ${label} block ${block} after ${recoveries} recoveries`,
+        );
       }
       await frame.resetSequence();
       await frame.setAddress(baseAddr + block * DATA1812_BLOCK_SIZE);
@@ -638,7 +686,9 @@ async function transferBlocks(
       if (actual !== expected) {
         rewinds++;
         if (rewinds > MAX_REWINDS) {
-          throw new Series1812Error(`Address mismatch during ${label} (expected ${hex(expected)}, got ${hex(actual)})`);
+          throw new Series1812Error(
+            `Address mismatch during ${label} (expected ${hex(expected)}, got ${hex(actual)})`,
+          );
         }
         block = Math.max(0, block - CHECK_INTERVAL_BLOCKS);
         log(`Address mismatch during ${label}; rewinding to block ${block}`);
@@ -678,7 +728,10 @@ async function runSession<T>(
       if (frame) await frame.disconnect();
       if (options.signal?.aborted) break;
       const retryable = !(lastError instanceof Series1812Error) || lastError.retryable;
-      const status = 'status' in lastError && typeof lastError.status === 'number' ? lastError.status : undefined;
+      const status =
+        'status' in lastError && typeof lastError.status === 'number'
+          ? lastError.status
+          : undefined;
       if (!retryable || (status !== undefined && status !== 502)) break;
     }
   }
@@ -686,13 +739,23 @@ async function runSession<T>(
 }
 
 /** Runs only the `0x17` handshake and `0x09 00 00` -> `0x02`/`0x04` -> `0x0D` + `0x0F` -> `0x02` auth on an already-open stream. */
-export async function handshake1812(stream: ByteStream, options: Series1812Options): Promise<BoardInfo> {
-  const frame = new FrameSession(stream, { ...DEFAULT_SERIES1812_TIMING, ...options.timing }, options.signal);
+export async function handshake1812(
+  stream: ByteStream,
+  options: Series1812Options,
+): Promise<BoardInfo> {
+  const frame = new FrameSession(
+    stream,
+    { ...DEFAULT_SERIES1812_TIMING, ...options.timing },
+    options.signal,
+  );
   return authenticateSession(frame, options);
 }
 
 /** Pulls `data1812.bin` (6,144 B via `0x03`) plus the 21-byte `0x19` Troubleshooting tail at `+0x17D4`, then sets clock and finalizes (`0x21`). */
-export async function pullResidents1812(connect: StreamFactory, options: Series1812Options): Promise<Series1812PullResult> {
+export async function pullResidents1812(
+  connect: StreamFactory,
+  options: Series1812Options,
+): Promise<Series1812PullResult> {
   const log = options.onStatus ?? (() => {});
   return runSession(connect, options, async (frame, boardInfo) => {
     const data = new Uint8Array(DATA1812_SIZE);
@@ -712,14 +775,20 @@ export async function pullResidents1812(connect: StreamFactory, options: Series1
       },
     });
     const tailReply = await frame.exchange(S1812.TROUBLESHOOTING, undefined, TAIL_REPLY_LEN, 3);
-    data.set(tailReply.subarray(HEADER_LEN, HEADER_LEN + TROUBLESHOOTING_SIZE), TROUBLESHOOTING_OFFSET);
+    data.set(
+      tailReply.subarray(HEADER_LEN, HEADER_LEN + TROUBLESHOOTING_SIZE),
+      TROUBLESHOOTING_OFFSET,
+    );
     await setClockAndFinalize(frame, options);
     return { data, boardInfo };
   });
 }
 
 /** Pulls `RCV_OUT.BIN` (6,528 B via `0x06` starting at `0x3300`), verifies end address `0x4C80`, then sets clock and finalizes (`0x21`). */
-export async function pullTransactions1812(connect: StreamFactory, options: Series1812Options): Promise<Series1812PullResult> {
+export async function pullTransactions1812(
+  connect: StreamFactory,
+  options: Series1812Options,
+): Promise<Series1812PullResult> {
   const log = options.onStatus ?? (() => {});
   return runSession(connect, options, async (frame, boardInfo) => {
     const data = new Uint8Array(S1812_TX_SIZE);
@@ -750,7 +819,10 @@ export async function sendResidents1812(
   options: Series1812Options,
 ): Promise<Series1812SendResult> {
   if (image.length !== DATA1812_SIZE) {
-    throw new Series1812Error(`A send needs a ${DATA1812_SIZE}-byte data1812.bin image (got ${image.length})`, false);
+    throw new Series1812Error(
+      `A send needs a ${DATA1812_SIZE}-byte data1812.bin image (got ${image.length})`,
+      false,
+    );
   }
   const log = options.onStatus ?? (() => {});
   return runSession(connect, options, async (frame, boardInfo) => {
@@ -763,7 +835,9 @@ export async function sendResidents1812(
       log,
       onProgress: options.onProgress,
       transferOne: (blockIndex) =>
-        frame.writeBlockWithCommit(image.subarray(blockIndex * DATA1812_BLOCK_SIZE, (blockIndex + 1) * DATA1812_BLOCK_SIZE)),
+        frame.writeBlockWithCommit(
+          image.subarray(blockIndex * DATA1812_BLOCK_SIZE, (blockIndex + 1) * DATA1812_BLOCK_SIZE),
+        ),
     });
     await setClockAndFinalize(frame, options);
     return { outcome: 'sent', boardInfo };
