@@ -594,59 +594,57 @@ async function transferBlocks(
 
   while (true) {
     checkAborted(frame.signal);
-    if (block < blockCount) {
-      let ok = false;
-      try {
-        ok = await transferOne(block);
-      } catch (err) {
-        if (frame.signal?.aborted || (err instanceof Series1812Error && !err.retryable)) throw err;
+    if (block >= blockCount) {
+      const endAddr = await frame.queryAddress();
+      if (endAddr === expectedEndAddr) {
+        log(`Transferred ${label} (${blockCount * DATA1812_BLOCK_SIZE} bytes)`);
+        return;
       }
+      rewinds++;
+      if (rewinds > MAX_REWINDS) {
+        throw new Series1812Error(`End address mismatch on ${label} (expected ${hex(expectedEndAddr)}, got ${hex(endAddr)})`);
+      }
+      block = Math.max(0, block - endRewindBlocks);
+      log(`End address mismatch on ${label}; rewinding ${endRewindBlocks} blocks`);
+      await frame.setAddress(baseAddr + block * DATA1812_BLOCK_SIZE);
+      continue;
+    }
 
-      if (!ok) {
-        recoveries++;
-        if (recoveries > frame.timing.blockRetries) {
-          throw new Series1812Error(`Failed transferring ${label} block ${block} after ${recoveries} recoveries`);
+    let ok = false;
+    try {
+      ok = await transferOne(block);
+    } catch (err) {
+      if (frame.signal?.aborted || (err instanceof Series1812Error && !err.retryable)) throw err;
+    }
+
+    if (!ok) {
+      recoveries++;
+      if (recoveries > frame.timing.blockRetries) {
+        throw new Series1812Error(`Failed transferring ${label} block ${block} after ${recoveries} recoveries`);
+      }
+      await frame.resetSequence();
+      await frame.setAddress(baseAddr + block * DATA1812_BLOCK_SIZE);
+      continue;
+    }
+
+    block++;
+    onProgress?.(Math.min(100, Math.round((block / blockCount) * 100)));
+
+    if (block % CHECK_INTERVAL_BLOCKS === 0) {
+      const expected = baseAddr + block * DATA1812_BLOCK_SIZE;
+      // `FUN_004a15e0:107919-107943`: sends `0x09 <expected>` then verifies via `0x08`; on mismatch rewinds 10 blocks and re-seeks.
+      await frame.setAddress(expected);
+      const actual = await frame.queryAddress();
+      if (actual !== expected) {
+        rewinds++;
+        if (rewinds > MAX_REWINDS) {
+          throw new Series1812Error(`Address mismatch during ${label} (expected ${hex(expected)}, got ${hex(actual)})`);
         }
-        await frame.resetSequence();
+        block = Math.max(0, block - CHECK_INTERVAL_BLOCKS);
+        log(`Address mismatch during ${label}; rewinding to block ${block}`);
         await frame.setAddress(baseAddr + block * DATA1812_BLOCK_SIZE);
-        continue;
       }
-
-      block++;
-      onProgress?.(Math.min(100, Math.round((block / blockCount) * 100)));
-
-      if (block % CHECK_INTERVAL_BLOCKS === 0) {
-        const expected = baseAddr + block * DATA1812_BLOCK_SIZE;
-        // `FUN_004a15e0:107919-107943`: sends `0x09 <expected>` then verifies via `0x08`; on mismatch rewinds 10 blocks and re-seeks.
-        await frame.setAddress(expected);
-        const actual = await frame.queryAddress();
-        if (actual !== expected) {
-          rewinds++;
-          if (rewinds > MAX_REWINDS) {
-            throw new Series1812Error(`Address mismatch during ${label} (expected ${hex(expected)}, got ${hex(actual)})`);
-          }
-          block = Math.max(0, block - CHECK_INTERVAL_BLOCKS);
-          log(`Address mismatch during ${label}; rewinding to block ${block}`);
-          await frame.setAddress(baseAddr + block * DATA1812_BLOCK_SIZE);
-          continue;
-        }
-      }
-
-      if (block < blockCount) continue;
     }
-
-    const endAddr = await frame.queryAddress();
-    if (endAddr === expectedEndAddr) {
-      log(`Transferred ${label} (${blockCount * DATA1812_BLOCK_SIZE} bytes)`);
-      return;
-    }
-    rewinds++;
-    if (rewinds > MAX_REWINDS) {
-      throw new Series1812Error(`End address mismatch on ${label} (expected ${hex(expectedEndAddr)}, got ${hex(endAddr)})`);
-    }
-    block = Math.max(0, block - endRewindBlocks);
-    log(`End address mismatch on ${label}; rewinding ${endRewindBlocks} blocks`);
-    await frame.setAddress(baseAddr + block * DATA1812_BLOCK_SIZE);
   }
 }
 

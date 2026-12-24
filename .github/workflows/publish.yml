@@ -5,6 +5,7 @@ on:
     branches: [main]
     tags:
       - 'v*'
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -24,6 +25,10 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - name: Assert TypeScript 7 tsc binary
+        run: ./node_modules/.bin/tsc --version | grep -q '^Version 7\.'
+      - run: npm run format:check
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
       - run: npm test

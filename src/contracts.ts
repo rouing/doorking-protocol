@@ -18,22 +18,18 @@ export type SoapConnType = (typeof SOAP_CONN_TYPES)[number];
 export type DirectConnType = (typeof DIRECT_CONN_TYPES)[number];
 export type ClientConnType = (typeof CLIENT_CONN_TYPES)[number];
 
-/** True for the direct (non-DKS-Cloud) connection types. */
 export const isDirectConnType = (connType: unknown): connType is DirectConnType =>
   (DIRECT_CONN_TYPES as readonly unknown[]).includes(connType);
 
-/** True for the DKS Cloud connection types. */
 export const isSoapConnType = (connType: unknown): connType is SoapConnType =>
   (SOAP_CONN_TYPES as readonly unknown[]).includes(connType);
 
-/** True for client-bridged connection types (e.g. browser Web Serial). */
 export const isClientConnType = (connType: unknown): connType is ClientConnType =>
   (CLIENT_CONN_TYPES as readonly unknown[]).includes(connType);
 
 export const SYSTEM_FAMILIES = ['series30', 'series4e', 'series1812'] as const;
 export type SystemFamily = (typeof SYSTEM_FAMILIES)[number];
 
-/** True when `value` is a recognized DoorKing hardware system family. */
 export const isSystemFamily = (value: unknown): value is SystemFamily =>
   (SYSTEM_FAMILIES as readonly unknown[]).includes(value);
 
@@ -84,7 +80,6 @@ export const GATE_SETTING_KINDS = [
 
 export type GateSettingKind = (typeof GATE_SETTING_KINDS)[number];
 
-/** True when `value` is a recognized DoorKing gate setting kind. */
 export const isGateSettingKind = (value: unknown): value is GateSettingKind =>
   (GATE_SETTING_KINDS as readonly unknown[]).includes(value);
 

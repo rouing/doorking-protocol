@@ -132,7 +132,6 @@ export interface Series30BoardInfo {
   capacity: number;
 }
 
-/** Options shared by the session calls. */
 export interface Series30Options {
   masterCode: string;
   timing?: Partial<Series30Timing>;
@@ -486,7 +485,6 @@ export async function pullTransactionsImage(connect: StreamFactory, options: Ser
   });
 }
 
-/** Options of a send. */
 export interface Series30SendOptions extends Series30Options {
   /** Download stamp 1 (Unix seconds) written at names 0x15; defaults to the time the send starts. */
   stamp1?: number;

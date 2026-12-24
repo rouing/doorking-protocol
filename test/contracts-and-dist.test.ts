@@ -85,6 +85,7 @@ test('built dist/ exports load natively under Node 24 with rewritten .js specifi
   const exists = await fs.access(distDir).then(() => true, () => false);
   assert.equal(exists, true, 'Run npm run build before npm test so dist/ artifacts are verified');
 
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- test reads this repo's package.json via import.meta.url
   const pkg = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8')) as {
     exports: Record<string, { import: string; types: string }>;
   };
@@ -95,6 +96,7 @@ test('built dist/ exports load natively under Node 24 with rewritten .js specifi
     // Runtime-selected export subpath from package.json; exercises built dist/ loading boundary.
     const mod = await import(jsUrl.href) as Record<string, unknown>;
     assert.ok(Object.keys(mod).length > 0, `Export ${subpath} should export runtime symbols`);
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- test reads built dist/ entry declared in repo package.json
     const jsText = await fs.readFile(jsUrl, 'utf8');
     assert.equal(/\.ts['"]/.test(jsText), false, `${target.import} must not contain raw .ts relative import specifiers`);
   }

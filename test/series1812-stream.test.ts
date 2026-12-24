@@ -146,6 +146,7 @@ function makeMockBoard(cfg: MockBoardConfig = {}): MockBoardState {
     const seq = data[0];
     const op = data[1];
     const totalLen = data[2];
+    assert.ok(seq !== undefined && op !== undefined && totalLen !== undefined, 'Frame must have 3 header bytes');
     assert.equal(totalLen, data.length, `Frame length byte ${totalLen} must equal buffer length ${data.length}`);
     const payload = data.subarray(3);
     commands.push({ op, seq, payload: new Uint8Array(payload) });
@@ -157,7 +158,10 @@ function makeMockBoard(cfg: MockBoardConfig = {}): MockBoardState {
       return;
     }
     if (op === S1812.SET_ADDR) {
-      addr = (payload[0] << 8) | payload[1];
+      const hi = payload[0];
+      const lo = payload[1];
+      assert.ok(hi !== undefined && lo !== undefined, 'SET_ADDR payload must be 2 bytes');
+      addr = (hi << 8) | lo;
       addrSeeks.push(addr);
       if (phase === 'auth_seek' && addr === 0) phase = 'auth_mode';
       pushFrame(seq, S1812.SET_ADDR);
@@ -295,22 +299,25 @@ function makeMockBoard(cfg: MockBoardConfig = {}): MockBoardState {
   };
 
   state.stream = {
-    async read(count: number, timeoutMs: number): Promise<Uint8Array> {
+    read(count: number, timeoutMs: number): Promise<Uint8Array> {
       cfg.onReadTimeout?.(timeoutMs);
-      if (rxQueue.length === 0) return new Uint8Array(0);
+      if (rxQueue.length === 0) return Promise.resolve(new Uint8Array(0));
       const take = Math.min(count, rxQueue.length);
-      return Uint8Array.from(rxQueue.splice(0, take));
+      return Promise.resolve(Uint8Array.from(rxQueue.splice(0, take)));
     },
-    async write(data: Uint8Array): Promise<void> {
+    write(data: Uint8Array): Promise<void> {
       handleWrite(data);
+      return Promise.resolve();
     },
-    async drain(_durationMs: number): Promise<void> {
+    drain(_durationMs: number): Promise<void> {
       state.drains++;
       state.strayBytesDrained += rxQueue.length;
       rxQueue.length = 0;
+      return Promise.resolve();
     },
-    async close(): Promise<void> {
+    close(): Promise<void> {
       state.closed = true;
+      return Promise.resolve();
     },
   };
 
@@ -360,9 +367,9 @@ test('Master Code enforces 4 digits (G3-13) and unknown Board ID / LE mismatch a
   let connects = 0;
   for (const bad of ['123', '12345', 'abcd', '']) {
     await assert.rejects(
-      pullResidents1812(async () => {
+      pullResidents1812(() => {
         connects++;
-        return makeMockBoard().stream;
+        return Promise.resolve(makeMockBoard().stream);
       }, { masterCode: bad, timing: FAST }),
       (err: unknown) => err instanceof Series1812Error && !err.retryable && /4 digits/i.test(err.message),
     );
@@ -370,36 +377,36 @@ test('Master Code enforces 4 digits (G3-13) and unknown Board ID / LE mismatch a
   assert.equal(connects, 0);
 
   await assert.rejects(
-    pullResidents1812(async () => {
+    pullResidents1812(() => {
       connects++;
-      return makeMockBoard({ boardAscii: '1999001XX' }).stream;
+      return Promise.resolve(makeMockBoard({ boardAscii: '1999001XX' }).stream);
     }, { masterCode: '1234', timing: FAST }),
     (err: unknown) => err instanceof Series1812Error && !err.retryable && /compatibility code "XX"/.test(err.message),
   );
   assert.equal(connects, 1);
 
   await assert.rejects(
-    pullResidents1812(async () => {
+    pullResidents1812(() => {
       connects++;
-      return makeMockBoard({ boardAscii: '1971015AB' }).stream;
+      return Promise.resolve(makeMockBoard({ boardAscii: '1971015AB' }).stream);
     }, { masterCode: '1234', timing: FAST }),
     (err: unknown) => err instanceof Series1812Error && !err.retryable && /compatibility code "AB"/.test(err.message),
   );
   assert.equal(connects, 2);
 
   await assert.rejects(
-    pullResidents1812(async () => {
+    pullResidents1812(() => {
       connects++;
-      return makeMockBoard({ boardAscii: '19A4015AA' }).stream;
+      return Promise.resolve(makeMockBoard({ boardAscii: '19A4015AA' }).stream);
     }, { masterCode: '1234', timing: FAST }),
     (err: unknown) => err instanceof Series1812Error && !err.retryable && /Invalid 1812 system ID/.test(err.message),
   );
   assert.equal(connects, 3);
 
   await assert.rejects(
-    pullResidents1812(async () => {
+    pullResidents1812(() => {
       connects++;
-      return makeMockBoard({ masterCode: 9876 }).stream;
+      return Promise.resolve(makeMockBoard({ masterCode: 9876 }).stream);
     }, { masterCode: '1234', timing: FAST }),
     (err: unknown) => err instanceof Series1812Error && !err.retryable && /master code/i.test(err.message),
   );
@@ -413,7 +420,7 @@ test('pullResidents1812 receives exact 6,144 B via 0x03 + 0x19 tail, then 0x07 S
   const tail = makePatternBuffer(TROUBLESHOOTING_SIZE, 99);
   const board = makeMockBoard({ dataImage: image, tail, masterCode: 1234 });
 
-  const result = await pullResidents1812(async () => board.stream, {
+  const result = await pullResidents1812(() => Promise.resolve(board.stream), {
     masterCode: '1234',
     timing: FAST,
     now: () => new Date(2026, 11, 19, 10, 30, 0),
@@ -437,7 +444,7 @@ test('pullTransactions1812 seeks to 0x3300 and receives exact 6,528 B RCV_OUT.BI
   const txImage = makePatternBuffer(S1812_TX_SIZE, 77);
   const board = makeMockBoard({ txImage, masterCode: 1234 });
 
-  const result = await pullTransactions1812(async () => board.stream, {
+  const result = await pullTransactions1812(() => Promise.resolve(board.stream), {
     masterCode: '1234',
     timing: FAST,
   });
@@ -489,7 +496,7 @@ test('sendResidents1812 runs 0x0E -> 0x0F -> 0x01 commit -> 0x12 poll (0x14 busy
     return origWrite(data);
   };
 
-  const result = await sendResidents1812(async () => board.stream, image, {
+  const result = await sendResidents1812(() => Promise.resolve(board.stream), image, {
     masterCode: '1234',
     timing: FAST,
   });
@@ -549,7 +556,7 @@ test('inbound reply validation resets counter to 1 (next wire seq = 2) on 0x16 N
     },
   });
 
-  const result = await pullResidents1812(async () => board.stream, {
+  const result = await pullResidents1812(() => Promise.resolve(board.stream), {
     masterCode: '1234',
     timing: FAST,
   });
@@ -566,7 +573,7 @@ test('inbound reply validation resets counter to 1 (next wire seq = 2) on 0x16 N
   wrapImage[0] = 0xd2;
   wrapImage[1] = 0x04;
   const wrapBoard = makeMockBoard({ masterCode: 1234 });
-  await sendResidents1812(async () => wrapBoard.stream, wrapImage, { masterCode: '1234', timing: FAST });
+  await sendResidents1812(() => Promise.resolve(wrapBoard.stream), wrapImage, { masterCode: '1234', timing: FAST });
   const seqs = wrapBoard.commands.map((c) => c.seq);
   const ffIndex = seqs.indexOf(0xff);
   assert.ok(ffIndex > 0, 'full send must reach wire seq 0xFF (counter 0xFE)');
@@ -591,7 +598,7 @@ test('10-block address check follows FUN_004a15e0 (0x09 <expected> then 0x08; on
     },
   });
 
-  const result = await pullResidents1812(async () => board.stream, {
+  const result = await pullResidents1812(() => Promise.resolve(board.stream), {
     masterCode: '1234',
     timing: FAST,
   });
@@ -600,10 +607,13 @@ test('10-block address check follows FUN_004a15e0 (0x09 <expected> then 0x08; on
   assert.deepEqual(result.data.subarray(0, TROUBLESHOOTING_OFFSET), image.subarray(0, TROUBLESHOOTING_OFFSET));
   // Verify 0x09 <0x0280> immediately preceded the first 0x08 check, followed by 0x09 <0x0000> rewind.
   const firstQueryIdx = board.commands.findIndex((c) => c.op === S1812.QUERY_ADDR);
-  assert.equal(board.commands[firstQueryIdx - 1].op, S1812.SET_ADDR);
-  assert.deepEqual([...board.commands[firstQueryIdx - 1].payload], [0x02, 0x80]);
-  assert.equal(board.commands[firstQueryIdx + 1].op, S1812.SET_ADDR);
-  assert.deepEqual([...board.commands[firstQueryIdx + 1].payload], [0x00, 0x00]);
+  const cmdBefore = board.commands[firstQueryIdx - 1];
+  const cmdAfter = board.commands[firstQueryIdx + 1];
+  assert.ok(cmdBefore && cmdAfter);
+  assert.equal(cmdBefore.op, S1812.SET_ADDR);
+  assert.deepEqual([...cmdBefore.payload], [0x02, 0x80]);
+  assert.equal(cmdAfter.op, S1812.SET_ADDR);
+  assert.deepEqual([...cmdAfter.payload], [0x00, 0x00]);
 });
 
 test('end-of-transfer address mismatch rewinds 6 blocks for data1812.bin and 2 blocks for RCV_OUT.BIN', async () => {
@@ -622,7 +632,7 @@ test('end-of-transfer address mismatch rewinds 6 blocks for data1812.bin and 2 b
       return addr;
     },
   });
-  await pullResidents1812(async () => dataBoard.stream, { masterCode: '1234', timing: FAST });
+  await pullResidents1812(() => Promise.resolve(dataBoard.stream), { masterCode: '1234', timing: FAST });
   assert.equal(dataEndMissed, true);
   assert.ok(dataBoard.addrSeeks.includes(90 * DATA1812_BLOCK_SIZE), 'expected 6-block rewind to block 90 (0x1680)');
 
@@ -639,7 +649,7 @@ test('end-of-transfer address mismatch rewinds 6 blocks for data1812.bin and 2 b
       return addr;
     },
   });
-  await pullTransactions1812(async () => txBoard.stream, { masterCode: '1234', timing: FAST });
+  await pullTransactions1812(() => Promise.resolve(txBoard.stream), { masterCode: '1234', timing: FAST });
   assert.equal(txEndMissed, true);
   assert.ok(
     txBoard.addrSeeks.includes(S1812_TX_BASE_ADDR + 100 * DATA1812_BLOCK_SIZE),
@@ -672,7 +682,7 @@ test('0x07 Set Clock retries on non-0x0B reply and sends 0x21 only after 0x0B su
     },
   });
 
-  await pullTransactions1812(async () => board.stream, {
+  await pullTransactions1812(() => Promise.resolve(board.stream), {
     masterCode: '1234',
     timing: FAST,
     now: () => new Date(2026, 11, 19, 0, 45, 0),
@@ -680,7 +690,9 @@ test('0x07 Set Clock retries on non-0x0B reply and sends 0x21 only after 0x0B su
 
   assert.equal(attempts, 3);
   assert.equal(board.clockPayloads.length, 3);
-  assert.deepEqual([...board.clockPayloads[0]], [0x07, 0x00, 0x45, 0x00, 12, 19, 26, 7]);
+  const firstClock = board.clockPayloads[0];
+  assert.ok(firstClock);
+  assert.deepEqual([...firstClock], [0x07, 0x00, 0x45, 0x00, 12, 19, 26, 7]);
   assert.equal(board.commands.filter((c) => c.op === S1812.FINALIZE).length, 1);
 });
 
@@ -695,7 +707,7 @@ test('AbortSignal aborts mid-transfer and disconnects cleanly without retry', as
   });
 
   await assert.rejects(
-    pullResidents1812(async () => board.stream, {
+    pullResidents1812(() => Promise.resolve(board.stream), {
       masterCode: '1234',
       timing: FAST,
       signal: controller.signal,
@@ -726,7 +738,7 @@ test('[0F,0F,0F] resync reads 5-byte 0x0F reply, retries on failure, and drains 
     },
   });
 
-  const result = await pullResidents1812(async () => board.stream, {
+  const result = await pullResidents1812(() => Promise.resolve(board.stream), {
     masterCode: '1234',
     timing: FAST,
   });
@@ -759,7 +771,7 @@ test('0x07 Set Clock reads with frameTimeoutMs so a late 0x0B (1100 ms) is consu
       },
     });
 
-    await pullTransactions1812(async () => board.stream, {
+    await pullTransactions1812(() => Promise.resolve(board.stream), {
       masterCode: '1234',
       timing: { ...FAST, frameTimeoutMs: 2000, clockTimeoutMs: 1000 },
       now: () => new Date(2026, 11, 19, 14, 15, 0),
