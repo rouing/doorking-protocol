@@ -106,9 +106,8 @@ test('built dist/ exports load natively under Node 24 with rewritten .js specifi
   assert.equal(exists, true, 'Run npm run build before npm test so dist/ artifacts are verified');
 
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- test reads this repo's package.json via import.meta.url
-  const pkg = JSON.parse(
-    await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'),
-  ) as {
+  const pkgRaw = await fs.readFile(new URL('../package.json', import.meta.url), 'utf8');
+  const pkg = JSON.parse(pkgRaw) as {
     exports: Record<string, { import: string; types: string }>;
   };
   for (const [subpath, target] of Object.entries(pkg.exports)) {
