@@ -114,6 +114,8 @@ Import individual subpaths (for example `@rouing/doorking-protocol/contracts` or
 
 ```bash
 npm ci
+npm run format:check
+npm run lint
 npm run typecheck
 npm run build
 npm test
@@ -124,14 +126,23 @@ npm test
 | `clean`          | `rm -rf dist`                                                | Removes compiled output.                                         |
 | `build`          | `tsc -p tsconfig.json`                                       | Emits JS, `.d.ts`, declaration maps, and source maps to `dist/`. |
 | `typecheck`      | `tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json` | Type-checks library and test configurations.                     |
+| `lint`           | `eslint . --max-warnings=0`                                  | Lints TypeScript and JS files with zero warnings allowed.        |
+| `format`         | `prettier --write .`                                         | Formats source, tests, and Markdown with Prettier.               |
+| `format:check`   | `prettier --check .`                                         | Verifies Prettier formatting without modifying files.            |
 | `test`           | `node --test`                                                | Runs tests with Node's built-in test runner.                     |
 | `prepublishOnly` | `npm run clean && npm run build && npm test`                 | Cleans, builds, and runs tests before `npm publish`.             |
 
 Pushes to `main` run `verify` (`npm ci`, `npm run typecheck`, `npm run build`, `npm test`) in `.github/workflows/publish.yml` on Node 24. Pushing a `v*` tag (or dispatching the workflow manually) runs `verify` and publishes `@rouing/doorking-protocol` to `https://npm.pkg.github.com`.
 
+To skip the initial formatting commit in `git blame`:
+
+```bash
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
 ## Contributing
 
-Issues and pull requests are welcome. Before opening a pull request, run `npm run typecheck`, `npm run build`, and `npm test`, and keep the package free of Node.js or DOM runtime dependencies. Do not include private site names, live hostnames, real phone numbers, or credentials in code, tests, or docs.
+Issues and pull requests are welcome. Before opening a pull request, run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run build`, and `npm test`, and keep the package free of Node.js or DOM runtime dependencies. Do not include private site names, live hostnames, real phone numbers, or credentials in code, tests, or docs.
 
 ## Related Repositories
 
@@ -153,4 +164,4 @@ DoorKing Gate Manager is an independent open-source project and is not affiliate
 
 Licensed under the [MIT License](LICENSE).
 
-_Last reviewed: 2026-12-22_
+_Last reviewed: 2026-12-23_
