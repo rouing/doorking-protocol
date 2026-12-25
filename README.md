@@ -4,7 +4,7 @@
   <p><em>Shared browser-safe TypeScript byte streams, 1812 geometry constants, and API contracts</em></p>
   <p>
     <a href="https://github.com/rouing/doorking-protocol/actions/workflows/publish.yml"><img src="https://img.shields.io/github/actions/workflow/status/rouing/doorking-protocol/publish.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI Status" /></a>
-    <a href="https://github.com/rouing/doorking-protocol/tags"><img src="https://img.shields.io/badge/version-1.2.0-0078D4?style=flat-square" alt="Version 1.2.0" /></a>
+    <a href="https://github.com/rouing/doorking-protocol/tags"><img src="https://img.shields.io/badge/version-1.3.0-0078D4?style=flat-square" alt="Version 1.3.0" /></a>
     <a href="https://github.com/rouing/doorking-protocol"><img src="https://img.shields.io/github/languages/top/rouing/doorking-protocol?style=flat-square&logo=typescript&logoColor=white&color=3178C6" alt="Top Language: TypeScript" /></a>
     <a href="https://github.com/rouing/doorking-protocol/commits/main"><img src="https://img.shields.io/github/last-commit/rouing/doorking-protocol?style=flat-square&color=2EA44F" alt="Last Commit" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/rouing/doorking-protocol?style=flat-square&color=blue" alt="License: MIT" /></a>
@@ -20,7 +20,7 @@
 
 ## About
 
-`@rouing/doorking-protocol` (v1.2.0) is the shared TypeScript/ESM package consumed by the DoorKing Gate Manager API, web UI, and MCP server. It covers wire stream protocols for Series 30 (`1833`/`1834`/`1835`/`1837`/`1838`), Series 4E (`1803PC`/`1815`/`1817`/`1818`, which shares the Series 30 wire protocol), and DoorKing 1812 (`1971`/`1974`).
+`@rouing/doorking-protocol` (v1.3.0) is the shared TypeScript/ESM package consumed by the DoorKing Gate Manager API, web UI, and MCP server. It covers wire stream protocols for Series 30 (`1833`/`1834`/`1835`/`1837`/`1838`), Series 4E (`1803PC`/`1815`/`1817`/`1818`, which shares the Series 30 wire protocol), and DoorKing 1812 (`1971`/`1974`).
 
 Everything in this package is browser-safe and relies only on `Uint8Array`, `TextDecoder`, `AbortSignal`, and standard timers, with zero Node.js or DOM runtime dependencies. Credentialed and server-transport code stays API-only in [`rouing/doorking-api`](https://github.com/rouing/doorking-api): DKS Cloud SOAP, binary board-image codecs, ESP32 bridge WebSocket framing, and the 1812 HTTP relay are not part of this package.
 
@@ -60,15 +60,15 @@ npm install @rouing/doorking-protocol
 
 All 7 subpath exports from `package.json`:
 
-| Subpath          | Source                     | Purpose                                                                                                                                                                                                                                                                                                    |
-| ---------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.`              | `src/index.ts`             | Re-exports all modules below.                                                                                                                                                                                                                                                                              |
-| `./series30`     | `src/series30-stream.ts`   | Series 30/4E raw byte-stream protocol (`ByteStream`, `StreamFactory`, `Series30Error`, `DEFAULT_SERIES30_TIMING`, `S30`, `handshake`, `pullResidentsImage`, `pullTransactionsImage`, `sendResidentsImage`, `getRelayCodes`, `setRelayCodes`, clock/relay encoders, and `series30VerifyIgnore`).            |
-| `./series1812`   | `src/series1812-stream.ts` | DoorKing 1812 Access Plus framed protocol (`Series1812Error`, `DEFAULT_SERIES1812_TIMING`, `S1812`, `checksum1812`, `encodeClock1812`, `encodeFrame1812`, `parseHandshake1812`, `handshake1812`, `pullResidents1812`, `pullTransactions1812`, `sendResidents1812`, and `series1812VerifyIgnore`).          |
-| `./board-1812`   | `src/board-1812.ts`        | Numeric and tuple constants for `data1812.bin` (`SERIES1812_IMAGE_SIZE`, `DATA1812_BLOCK_SIZE`, `DATA1812_BLOCK_COUNT`, `TROUBLESHOOTING_OFFSET`, `TROUBLESHOOTING_SIZE`, `VERIFY_IGNORE_1812`) plus `MIN_CARD_NUMBER` / `MAX_CARD_NUMBER`.                                                                |
-| `./bridge-host`  | `src/bridge-host.ts`       | Shared ESP32-P4 Serial Bridge (`DC-1`) validators (`BRIDGE_WS_PATH`, `BRIDGE_URL_HOST_MAX`, `BRIDGE_HOST_MAX_LEN`, `parseBridgeAuthority`, `isValidBridgeHost`, `extractBridgeHostFromWssUrl`, `isValidBridgeWssUrl`, `hostOf`). Exports transitional `isValidBridgeWssUrl` alongside `isValidBridgeHost`. |
-| `./stream-utils` | `src/stream-utils.ts`      | Low-level helpers (`hexByte`, `checkAborted`, `sleepAbortable`, `concatBytes`).                                                                                                                                                                                                                            |
-| `./contracts`    | `src/contracts.ts`         | Connection-type and system-family lists/guards (`CONN_TYPES`, `isDirectConnType`, `isSoapConnType`, `isClientConnType`, `SYSTEM_FAMILIES`, `isSystemFamily`) and API types (`GateCapabilities`, `GateInfo`, `BoardInfo`, `Job`, `SendDiffItem`, `ApiKeyScope`).                                            |
+| Subpath          | Source                     | Purpose                                                                                                                                                                                                                                                                                                                                             |
+| ---------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.`              | `src/index.ts`             | Re-exports all modules below.                                                                                                                                                                                                                                                                                                                       |
+| `./series30`     | `src/series30-stream.ts`   | Series 30/4E raw byte-stream protocol (`ByteStream`, `StreamFactory`, `Series30Error`, `DEFAULT_SERIES30_TIMING`, `S30`, `handshake`, `pullResidentsImage`, `pullTransactionsImage`, `sendResidentsImage`, `getRelayCodes`, `setRelayCodes`, clock/relay encoders, and `series30VerifyIgnore`).                                                     |
+| `./series1812`   | `src/series1812-stream.ts` | DoorKing 1812 Access Plus framed protocol (`Series1812Error`, `DEFAULT_SERIES1812_TIMING`, `S1812`, `checksum1812`, `encodeClock1812`, `encodeFrame1812`, `parseHandshake1812`, `handshake1812`, `pullResidents1812`, `pullTransactions1812`, `sendResidents1812`, and `series1812VerifyIgnore`).                                                   |
+| `./board-1812`   | `src/board-1812.ts`        | Numeric and tuple constants for `data1812.bin` (`SERIES1812_IMAGE_SIZE`, `DATA1812_BLOCK_SIZE`, `DATA1812_BLOCK_COUNT`, `TROUBLESHOOTING_OFFSET`, `TROUBLESHOOTING_SIZE`, `VERIFY_IGNORE_1812`) plus `MIN_CARD_NUMBER` / `MAX_CARD_NUMBER`.                                                                                                         |
+| `./bridge-host`  | `src/bridge-host.ts`       | Shared ESP32-P4 Serial Bridge (`DC-1`) validators (`BRIDGE_WS_PATH`, `BRIDGE_URL_HOST_MAX`, `BRIDGE_HOST_MAX_LEN`, `parseBridgeAuthority`, `isValidBridgeHost`, `extractBridgeHostFromWssUrl`, `isValidBridgeWssUrl`, `hostOf`). Exports transitional `isValidBridgeWssUrl` alongside `isValidBridgeHost`.                                          |
+| `./stream-utils` | `src/stream-utils.ts`      | Low-level helpers (`hexByte`, `checkAborted`, `sleepAbortable`, `concatBytes`).                                                                                                                                                                                                                                                                     |
+| `./contracts`    | `src/contracts.ts`         | Connection-type and system-family lists/guards (`CONN_TYPES`, `isDirectConnType`, `isSoapConnType`, `isClientConnType`, `SYSTEM_FAMILIES`, `isSystemFamily`), capability helpers (`EMPTY_RESTRICTED_CAPABILITIES`, `normalizeGateCapabilities`), and API types (`GateCapabilities`, `GateInfo`, `BoardInfo`, `Job`, `SendDiffItem`, `ApiKeyScope`). |
 
 ## Usage
 
@@ -130,9 +130,10 @@ npm test
 | `format`         | `prettier --write .`                                         | Formats source, tests, and Markdown with Prettier.               |
 | `format:check`   | `prettier --check .`                                         | Verifies Prettier formatting without modifying files.            |
 | `test`           | `node --test`                                                | Runs tests with Node's built-in test runner.                     |
-| `prepublishOnly` | `npm run clean && npm run build && npm test`                 | Cleans, builds, and runs tests before `npm publish`.             |
+| `prepack`        | `npm run clean && npm run build`                             | Cleans and builds before packing a tarball.                      |
+| `prepublishOnly` | `npm run build && npm test`                                  | Builds and runs tests before `npm publish`.                      |
 
-Pushes to `main` run `verify` (`npm ci`, `npm run typecheck`, `npm run build`, `npm test`) in `.github/workflows/publish.yml` on Node 24. Pushing a `v*` tag (or dispatching the workflow manually) runs `verify` and publishes `@rouing/doorking-protocol` to `https://npm.pkg.github.com`.
+Pushes to `main` run `verify` (`npm ci`, TypeScript 7 `tsc` check, `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run build`, `npm test`, clean-tree `npm pack --dry-run` export check, and clean-tree `npm publish --dry-run`) in `.github/workflows/publish.yml` on Node 24. Pushing a `v*` tag (or dispatching the workflow manually) runs `verify` and publishes `@rouing/doorking-protocol` to `https://npm.pkg.github.com`.
 
 To skip the initial formatting commit in `git blame`:
 
@@ -164,4 +165,4 @@ DoorKing Gate Manager is an independent open-source project and is not affiliate
 
 Licensed under the [MIT License](LICENSE).
 
-_Last reviewed: 2026-12-23_
+_Last reviewed: 2026-12-24_

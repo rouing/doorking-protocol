@@ -910,3 +910,118 @@ test('relayCommandLetter selects M/R/P/T, onProgress emits monotonic 0-100%, and
     (err: unknown) => err instanceof Series30Error && !err.retryable && /abort/i.test(err.message),
   );
 });
+
+test('setRelayCodes onDispatched: skipped on pre-dispatch abort, fires before command letter, finishes packed write on gap abort, and fires on reply timeout/abort', async () => {
+  const base = '0'.repeat(19);
+  const desired = '1' + '0'.repeat(18);
+  const expectedPacked = [...packRelays(desired)];
+
+  // 1. Pre-dispatch abort: onDispatched must not fire and nothing is written.
+  const preBoard = new SimBoard();
+  const preAbort = new AbortController();
+  preAbort.abort();
+  let preCalls = 0;
+  await assert.rejects(
+    setRelayCodes(preBoard.connect, base, desired, {
+      timing: FAST,
+      signal: preAbort.signal,
+      onDispatched: () => {
+        preCalls++;
+      },
+    }),
+    (err: unknown) => err instanceof Series30Error && !err.retryable && /abort/i.test(err.message),
+  );
+  assert.equal(preCalls, 0);
+  assert.equal(preBoard.connects, 0);
+
+  // 2. Normal call: onDispatched fires before the command letter write.
+  const orderBoard = new SimBoard();
+  const events: string[] = [];
+  const orderConnect = async (): Promise<ByteStream> => {
+    const inner = await orderBoard.connect();
+    return {
+      ...inner,
+      write: (data) => {
+        events.push(`write:${data.length}:${data[0]}`);
+        return inner.write(data);
+      },
+    };
+  };
+  await setRelayCodes(orderConnect, base, desired, {
+    timing: FAST,
+    onDispatched: () => {
+      events.push('dispatched');
+    },
+  });
+  assert.deepEqual(events, ['dispatched', `write:1:${S30.M}`, `write:3:${expectedPacked[0]}`]);
+
+  // 3. Abort during the 50 ms gap after command letter: packed bytes are still sent.
+  const gapBoard = new SimBoard();
+  const gapAbort = new AbortController();
+  let gapCalls = 0;
+  const gapConnect = async (): Promise<ByteStream> => {
+    const inner = await gapBoard.connect();
+    return {
+      ...inner,
+      write: (data) => {
+        if (data.length === 1 && data[0] === S30.M) gapAbort.abort();
+        return inner.write(data);
+      },
+    };
+  };
+  await assert.rejects(
+    setRelayCodes(gapConnect, base, desired, {
+      timing: { ...FAST, relaySetDelayMs: 10 },
+      signal: gapAbort.signal,
+      onDispatched: () => {
+        gapCalls++;
+      },
+    }),
+    (err: unknown) => err instanceof Series30Error && !err.retryable && /abort/i.test(err.message),
+  );
+  assert.equal(gapCalls, 1);
+  assert.deepEqual(gapBoard.wire[0], [S30.M, ...expectedPacked]);
+
+  // 4. Reply timeout: onDispatched already fired.
+  const silentBoard = new SimBoard();
+  silentBoard.readLimit = 0;
+  let timeoutCalls = 0;
+  await assert.rejects(
+    setRelayCodes(silentBoard.connect, base, desired, {
+      timing: { ...FAST, relayResponseMs: 5 },
+      onDispatched: () => {
+        timeoutCalls++;
+      },
+    }),
+    (err: unknown) => err instanceof Series30Error && /not received/i.test(err.message),
+  );
+  assert.equal(timeoutCalls, 1);
+  assert.deepEqual(silentBoard.wire[0], [S30.M, ...expectedPacked]);
+
+  // 5. Abort right as the board's real 'O' reply arrives: still rejects as non-retryable abort.
+  const replyAbortBoard = new SimBoard();
+  const replyAbort = new AbortController();
+  let replyAbortCalls = 0;
+  const replyAbortConnect = async (): Promise<ByteStream> => {
+    const inner = await replyAbortBoard.connect();
+    return {
+      ...inner,
+      read: async (count, ms) => {
+        replyAbort.abort();
+        return inner.read(count, ms);
+      },
+    };
+  };
+  await assert.rejects(
+    setRelayCodes(replyAbortConnect, base, desired, {
+      timing: FAST,
+      signal: replyAbort.signal,
+      onDispatched: () => {
+        replyAbortCalls++;
+      },
+    }),
+    (err: unknown) => err instanceof Series30Error && !err.retryable && /abort/i.test(err.message),
+  );
+  assert.equal(replyAbortCalls, 1);
+  assert.deepEqual(replyAbortBoard.wire[0], [S30.M, ...expectedPacked]);
+});

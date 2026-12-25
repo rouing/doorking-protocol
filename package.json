@@ -1,6 +1,6 @@
 {
   "name": "@rouing/doorking-protocol",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Shared DoorKing Series 30 & Series 1812 wire stream protocols, board geometry constants, and API contract types.",
   "type": "module",
   "engines": {
@@ -57,7 +57,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test",
-    "prepublishOnly": "npm run clean && npm run build && npm test"
+    "prepack": "npm run clean && npm run build",
+    "prepublishOnly": "npm run build && npm test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

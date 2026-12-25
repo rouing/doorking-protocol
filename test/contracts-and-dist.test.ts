@@ -15,6 +15,7 @@ import {
   CLIENT_CONN_TYPES,
   CONN_TYPES,
   DIRECT_CONN_TYPES,
+  EMPTY_RESTRICTED_CAPABILITIES,
   GATE_SETTING_KINDS,
   SOAP_CONN_TYPES,
   SYSTEM_FAMILIES,
@@ -23,6 +24,8 @@ import {
   isGateSettingKind,
   isSoapConnType,
   isSystemFamily,
+  normalizeGateCapabilities,
+  type GateCapabilities,
 } from '../src/contracts.ts';
 import { checkAborted, concatBytes, hexByte, sleepAbortable } from '../src/stream-utils.ts';
 
@@ -117,6 +120,10 @@ test('built dist/ exports load natively under Node 24 with rewritten .js specifi
     // Runtime-selected export subpath from package.json; exercises built dist/ loading boundary.
     const mod = (await import(jsUrl.href)) as Record<string, unknown>;
     assert.ok(Object.keys(mod).length > 0, `Export ${subpath} should export runtime symbols`);
+    if (subpath === '.') {
+      assert.equal(typeof mod.normalizeGateCapabilities, 'function');
+      assert.equal(Object.isFrozen(mod.EMPTY_RESTRICTED_CAPABILITIES), true);
+    }
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- test reads built dist/ entry declared in repo package.json
     const jsText = await fs.readFile(jsUrl, 'utf8');
     assert.equal(
@@ -125,4 +132,104 @@ test('built dist/ exports load natively under Node 24 with rewritten .js specifi
       `${target.import} must not contain raw .ts relative import specifiers`,
     );
   }
+});
+
+test('EMPTY_RESTRICTED_CAPABILITIES is immutable and normalizeGateCapabilities fails closed', () => {
+  assert.equal(Object.isFrozen(EMPTY_RESTRICTED_CAPABILITIES), true);
+  assert.equal(Object.isFrozen(EMPTY_RESTRICTED_CAPABILITIES.allowedConnTypes), true);
+  assert.equal(Object.isFrozen(EMPTY_RESTRICTED_CAPABILITIES.areaCodeModes), true);
+  assert.equal(Object.isFrozen(EMPTY_RESTRICTED_CAPABILITIES.serialBauds), true);
+  assert.throws(() => {
+    (EMPTY_RESTRICTED_CAPABILITIES.allowedConnTypes as string[]).push('rs232');
+  }, TypeError);
+
+  assert.deepEqual(normalizeGateCapabilities(null), EMPTY_RESTRICTED_CAPABILITIES);
+  assert.deepEqual(normalizeGateCapabilities(undefined), EMPTY_RESTRICTED_CAPABILITIES);
+  assert.equal(normalizeGateCapabilities(undefined).liveRelaysReason, undefined);
+  assert.equal(normalizeGateCapabilities(undefined).liveRelaysMessage, null);
+
+  // systemFamily precedence: valid raw -> valid fallback -> EMPTY_RESTRICTED_CAPABILITIES.systemFamily.
+  assert.equal(
+    normalizeGateCapabilities({ systemFamily: 'series1812' }, 'series4e').systemFamily,
+    'series1812',
+  );
+  assert.equal(
+    normalizeGateCapabilities(
+      { systemFamily: 'invalid' as GateCapabilities['systemFamily'] },
+      'series4e',
+    ).systemFamily,
+    'series4e',
+  );
+  assert.equal(
+    normalizeGateCapabilities(undefined, 'series99' as GateCapabilities['systemFamily'])
+      .systemFamily,
+    EMPTY_RESTRICTED_CAPABILITIES.systemFamily,
+  );
+
+  // Invalid fields fail closed to false / 0 / [].
+  const corrupted = normalizeGateCapabilities({
+    liveRelays: 'yes' as unknown as boolean,
+    maxRelays: Number.NaN,
+    builtInRelays: Number.POSITIVE_INFINITY,
+    entryCodeDigits: '4' as unknown as number,
+    allowedConnTypes: ['rs232', 'bogus'] as unknown as GateCapabilities['allowedConnTypes'],
+    areaCodeModes: [10, 99, 255] as unknown as GateCapabilities['areaCodeModes'],
+    serialBauds: [9600, Number.NaN, 19200, '38400'] as unknown as number[],
+    liveRelaysReason: 'other' as unknown as GateCapabilities['liveRelaysReason'],
+    liveRelaysMessage: 42 as unknown as string,
+  });
+  assert.equal(corrupted.liveRelays, false);
+  assert.equal(corrupted.maxRelays, 0);
+  assert.equal(corrupted.builtInRelays, 0);
+  assert.equal(corrupted.entryCodeDigits, 0);
+  assert.deepEqual(corrupted.allowedConnTypes, ['rs232']);
+  assert.deepEqual(corrupted.areaCodeModes, [10, 255]);
+  assert.deepEqual(corrupted.serialBauds, [9600, 19200]);
+  assert.equal(corrupted.liveRelaysReason, undefined);
+  assert.equal(corrupted.liveRelaysMessage, null);
+
+  // Fresh array copies never alias input arrays or EMPTY_RESTRICTED_CAPABILITIES.
+  const srcConn: GateCapabilities['allowedConnTypes'] = ['network_tcp'];
+  const srcAreas: GateCapabilities['areaCodeModes'] = [10];
+  const srcBauds = [19200];
+  const copy = normalizeGateCapabilities({
+    allowedConnTypes: srcConn,
+    areaCodeModes: srcAreas,
+    serialBauds: srcBauds,
+    liveRelaysReason: 'connection',
+    liveRelaysMessage: 'Use serial',
+  });
+  assert.notEqual(copy.allowedConnTypes, srcConn);
+  assert.notEqual(copy.areaCodeModes, srcAreas);
+  assert.notEqual(copy.serialBauds, srcBauds);
+  assert.equal(copy.liveRelaysReason, 'connection');
+  assert.equal(copy.liveRelaysMessage, 'Use serial');
+  srcConn.push('rs232');
+  srcAreas.push(255);
+  srcBauds.push(9600);
+  assert.deepEqual(copy.allowedConnTypes, ['network_tcp']);
+  assert.deepEqual(copy.areaCodeModes, [10]);
+  assert.deepEqual(copy.serialBauds, [19200]);
+  assert.notEqual(
+    normalizeGateCapabilities(null).allowedConnTypes,
+    EMPTY_RESTRICTED_CAPABILITIES.allowedConnTypes,
+  );
+
+  // Negative/fractional counts, invalid entryCodeDigits, and non-positive/fractional serialBauds fail closed.
+  const bounds = normalizeGateCapabilities({
+    maxRelays: -3,
+    builtInRelays: 1.5,
+    maxDirectorySlots: -10,
+    imageSizeBytes: 128.25,
+    entryCodeDigits: 99,
+    serialBauds: [0, -1, 9600.5, 9600],
+  });
+  assert.equal(bounds.maxRelays, 0);
+  assert.equal(bounds.builtInRelays, 0);
+  assert.equal(bounds.maxDirectorySlots, 0);
+  assert.equal(bounds.imageSizeBytes, 0);
+  assert.equal(bounds.entryCodeDigits, 0);
+  assert.deepEqual(bounds.serialBauds, [9600]);
+  assert.equal(normalizeGateCapabilities({ entryCodeDigits: 4 }).entryCodeDigits, 4);
+  assert.equal(normalizeGateCapabilities({ entryCodeDigits: 5 }).entryCodeDigits, 5);
 });

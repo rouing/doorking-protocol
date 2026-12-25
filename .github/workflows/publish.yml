@@ -32,6 +32,31 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      - name: Verify clean-tree pack exports
+        run: |
+          npm run clean
+          test ! -d dist
+          manifest="$(npm pack --dry-run --json --foreground-scripts=false)"
+          node --input-type=module -e '
+            import fs from "node:fs";
+            // npm 11 prints an array; npm 12 prints an object keyed by package name.
+            const [{ files }] = Object.values(JSON.parse(process.argv[1]));
+            const packed = new Set(files.map((f) => f.path));
+            const { exports } = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const missing = Object.values(exports)
+              .flatMap((t) => [t.import, t.types])
+              .map((p) => p.replace(/^\.\//, ""))
+              .filter((p) => !packed.has(p));
+            if (missing.length) {
+              console.error("Missing from tarball: " + missing.join(", "));
+              process.exit(1);
+            }
+          ' "$manifest"
+      - name: Verify clean-tree publish dry-run
+        run: |
+          npm run clean
+          test ! -d dist
+          npm publish --dry-run
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'

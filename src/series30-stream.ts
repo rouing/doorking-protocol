@@ -12,7 +12,6 @@
  * Platform-agnostic (Uint8Array and timers only; zero Node or DOM runtime imports).
  */
 
-import type { JobErrorCode } from './contracts.ts';
 import {
   checkAborted as assertNotAborted,
   concatBytes,
@@ -77,7 +76,7 @@ export const DEFAULT_SERIES30_TIMING: Readonly<Series30Timing> = Object.freeze({
   sessionRetries: 3,
 });
 
-export type Series30ErrorCode = JobErrorCode;
+export type Series30ErrorCode = 'BOARD_CHANGED_OUT_OF_BAND';
 
 /**
  * A protocol failure; retryable = false for answers another attempt cannot change (wrong master code, wrong board, cancel).
@@ -778,6 +777,8 @@ export async function sendResidentsImage(
 export interface Series30RelayOptions {
   timing?: Partial<Series30Timing>;
   onStatus?: (line: string) => void;
+  /** setRelayCodes only: fires right before the command letter is written. A later abort no longer skips the packed bytes, provided ByteStream.write() itself does not reject on abort. */
+  onDispatched?: () => void;
   signal?: AbortSignal;
 }
 
@@ -820,8 +821,10 @@ export async function setRelayCodes(
   const command = relayCommand(current, desired);
   const packed = packRelays(codes);
   return relayCall(connect, options, async (stream, t) => {
+    checkAborted(options.signal);
+    options.onDispatched?.();
     await stream.write(one(command));
-    await sleep(t.relaySetDelayMs, options.signal);
+    await sleep(t.relaySetDelayMs);
     await stream.write(packed);
     const reply = await stream.read(1, t.relayResponseMs);
     checkAborted(options.signal);

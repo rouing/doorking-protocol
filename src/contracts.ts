@@ -168,6 +168,127 @@ export interface GateCapabilities {
   liveRelaysMessage?: string | null;
 }
 
+/** Fail-closed capability baseline: all booleans false, numbers 0, and arrays empty. */
+export const EMPTY_RESTRICTED_CAPABILITIES: Readonly<GateCapabilities> = Object.freeze({
+  systemFamily: 'series30',
+  liveRelays: false,
+  fullImageSync: false,
+  incrementalTransactions: false,
+  serverInitiated: false,
+  maxRelays: 0,
+  builtInRelays: 0,
+  maxDirectorySlots: 0,
+  imageSizeBytes: 0,
+  writesEnabled: false,
+  supportsTracker: false,
+  supportsElevators: false,
+  supportsApb: false,
+  supportsAreaCodes: false,
+  supportsDirDigits: false,
+  supportsHiddenDirectory: false,
+  supportsFlashCodes: false,
+  supportsCallForward: false,
+  supportsDnd: false,
+  supportsBoardEmail: false,
+  supportsDeviceTypes: false,
+  supportsResidentTimeZones: false,
+  entryCodeDigits: 0,
+  allowedConnTypes: Object.freeze([] as ConnType[]) as ConnType[],
+  areaCodeModes: Object.freeze([] as AreaCodeMode[]) as AreaCodeMode[],
+  supportsOutsideLineDigit: false,
+  supportsDownloadStamps: false,
+  supportsMemPlus: false,
+  supportsRelay0: false,
+  supportsCards: false,
+  supportsSecurityLevels: false,
+  serialBauds: Object.freeze([] as number[]) as number[],
+  localRelays: false,
+  manualRelayRefreshOnly: false,
+  liveRelaysMessage: null,
+});
+
+const isConnType = (value: unknown): value is ConnType =>
+  (CONN_TYPES as readonly unknown[]).includes(value);
+
+const isAreaCodeMode = (value: unknown): value is AreaCodeMode => value === 10 || value === 255;
+
+const boolOrFalse = (value: unknown): boolean => value === true;
+
+const countOrZero = (value: unknown): number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+
+/**
+ * Returns a fresh, fail-closed `GateCapabilities` object with newly allocated arrays.
+ * Missing or invalid booleans default to `false`, numbers to `0`, and arrays to `[]`.
+ * `systemFamily` resolves from `raw?.systemFamily` (if valid) -> `fallbackFamily` -> `EMPTY_RESTRICTED_CAPABILITIES.systemFamily`.
+ */
+export function normalizeGateCapabilities(
+  raw?: Partial<GateCapabilities> | null,
+  fallbackFamily?: SystemFamily,
+): GateCapabilities {
+  const input = raw ?? {};
+  const systemFamily = isSystemFamily(input.systemFamily)
+    ? input.systemFamily
+    : isSystemFamily(fallbackFamily)
+      ? fallbackFamily
+      : EMPTY_RESTRICTED_CAPABILITIES.systemFamily;
+  const liveRelaysReason =
+    input.liveRelaysReason === 'connection' ||
+    input.liveRelaysReason === 'family' ||
+    input.liveRelaysReason === 'boardRevision'
+      ? input.liveRelaysReason
+      : undefined;
+  const out: GateCapabilities = {
+    systemFamily,
+    liveRelays: boolOrFalse(input.liveRelays),
+    fullImageSync: boolOrFalse(input.fullImageSync),
+    incrementalTransactions: boolOrFalse(input.incrementalTransactions),
+    serverInitiated: boolOrFalse(input.serverInitiated),
+    maxRelays: countOrZero(input.maxRelays),
+    builtInRelays: countOrZero(input.builtInRelays),
+    maxDirectorySlots: countOrZero(input.maxDirectorySlots),
+    imageSizeBytes: countOrZero(input.imageSizeBytes),
+    writesEnabled: boolOrFalse(input.writesEnabled),
+    supportsTracker: boolOrFalse(input.supportsTracker),
+    supportsElevators: boolOrFalse(input.supportsElevators),
+    supportsApb: boolOrFalse(input.supportsApb),
+    supportsAreaCodes: boolOrFalse(input.supportsAreaCodes),
+    supportsDirDigits: boolOrFalse(input.supportsDirDigits),
+    supportsHiddenDirectory: boolOrFalse(input.supportsHiddenDirectory),
+    supportsFlashCodes: boolOrFalse(input.supportsFlashCodes),
+    supportsCallForward: boolOrFalse(input.supportsCallForward),
+    supportsDnd: boolOrFalse(input.supportsDnd),
+    supportsBoardEmail: boolOrFalse(input.supportsBoardEmail),
+    supportsDeviceTypes: boolOrFalse(input.supportsDeviceTypes),
+    supportsResidentTimeZones: boolOrFalse(input.supportsResidentTimeZones),
+    entryCodeDigits:
+      input.entryCodeDigits === 4 || input.entryCodeDigits === 5 ? input.entryCodeDigits : 0,
+    allowedConnTypes: Array.isArray(input.allowedConnTypes)
+      ? input.allowedConnTypes.filter(isConnType)
+      : [],
+    areaCodeModes: Array.isArray(input.areaCodeModes)
+      ? input.areaCodeModes.filter(isAreaCodeMode)
+      : [],
+    supportsOutsideLineDigit: boolOrFalse(input.supportsOutsideLineDigit),
+    supportsDownloadStamps: boolOrFalse(input.supportsDownloadStamps),
+    supportsMemPlus: boolOrFalse(input.supportsMemPlus),
+    supportsRelay0: boolOrFalse(input.supportsRelay0),
+    supportsCards: boolOrFalse(input.supportsCards),
+    supportsSecurityLevels: boolOrFalse(input.supportsSecurityLevels),
+    serialBauds: Array.isArray(input.serialBauds)
+      ? input.serialBauds.filter(
+          (value): value is number =>
+            typeof value === 'number' && Number.isSafeInteger(value) && value > 0,
+        )
+      : [],
+    localRelays: boolOrFalse(input.localRelays),
+    manualRelayRefreshOnly: boolOrFalse(input.manualRelayRefreshOnly),
+    liveRelaysMessage: typeof input.liveRelaysMessage === 'string' ? input.liveRelaysMessage : null,
+  };
+  if (liveRelaysReason !== undefined) out.liveRelaysReason = liveRelaysReason;
+  return out;
+}
+
 export type LogoMode = 'with_name' | 'replace_name';
 export type LogoSlot = 'icon' | 'icon_dark' | 'banner' | 'banner_dark';
 export type GateRole = 'admin' | 'editor' | 'readonly' | 'resident';
@@ -198,7 +319,7 @@ export interface GateInfo {
 }
 
 /** Why a job failed, where a client offers its own recovery action. */
-export type JobErrorCode = 'BOARD_CHANGED_OUT_OF_BAND';
+export type JobErrorCode = 'BOARD_CHANGED_OUT_OF_BAND' | 'LOCAL_RELAY_UNCONFIRMED';
 
 /** `GET G/job`: the gate connection (pull or send), its log lines, and structured progress. */
 export interface Job {
