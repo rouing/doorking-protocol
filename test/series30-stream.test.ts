@@ -9,6 +9,7 @@ import {
   Series30Error,
   encodeClock,
   getRelayCodes,
+  handshake,
   masterCodeBytes,
   packRelays,
   pullResidentsImage,
@@ -21,6 +22,7 @@ import {
   type ByteStream,
   type Series30Timing,
 } from '../src/series30-stream.ts';
+import { ProtocolError } from '../src/stream-utils.ts';
 
 const FAST: Partial<Series30Timing> = {
   preFlushMs: 1,
@@ -1024,4 +1026,654 @@ test('setRelayCodes onDispatched: skipped on pre-dispatch abort, fires before co
   );
   assert.equal(replyAbortCalls, 1);
   assert.deepEqual(replyAbortBoard.wire[0], [S30.M, ...expectedPacked]);
+});
+
+test('H-19 & DM-05: endClean close failure after a successful transfer does not retry, abort, or double-close', async () => {
+  const board = new SimBoard();
+  let closeCalls = 0;
+  const connect = async (): Promise<ByteStream> => {
+    const inner = await board.connect();
+    return {
+      ...inner,
+      close: () => {
+        closeCalls++;
+        return Promise.reject(new Error('socket close failed'));
+      },
+    };
+  };
+
+  const image = await pullResidentsImage(connect, {
+    masterCode: '1234',
+    timing: FAST,
+  });
+  assert.deepEqual(image, board.image);
+  assert.equal(board.connects, 1, 'must not retry after a completed transfer');
+  assert.equal(closeCalls, 1, 'must not double-close stream');
+  assert.equal(board.wire[0]?.at(-1), S30.X, 'must not send E abort after completed transfer');
+});
+
+test('DH-08: abortStream runs before onStatus error callback, bounds hanging E write, and preserves original error', async () => {
+  const board = new SimBoard();
+  const order: string[] = [];
+  const connect = async (): Promise<ByteStream> => {
+    const inner = await board.connect();
+    return {
+      ...inner,
+      write: (data) => {
+        if (data.length === 1 && data[0] === S30.E) order.push('abortE');
+        return inner.write(data);
+      },
+      close: () => {
+        order.push('close');
+        return inner.close();
+      },
+    };
+  };
+
+  await assert.rejects(
+    pullResidentsImage(connect, {
+      masterCode: '9999',
+      timing: FAST,
+      onStatus: (line) => {
+        if (line.startsWith('Error:')) {
+          order.push('onStatusError');
+          throw new Error('status observer failed');
+        }
+      },
+    }),
+    (err: unknown) =>
+      err instanceof ProtocolError &&
+      err instanceof Series30Error &&
+      !err.retryable &&
+      /rejected the master code/.test(err.message),
+  );
+  assert.deepEqual(order, ['abortE', 'close', 'onStatusError']);
+
+  // Hanging 'E' write must time out at cleanupWriteTimeoutMs and still close once.
+  const hangBoard = new SimBoard();
+  let hangCloses = 0;
+  let sawE = false;
+  const hangConnect = async (): Promise<ByteStream> => {
+    const inner = await hangBoard.connect();
+    return {
+      ...inner,
+      write: (data) => {
+        if (data.length === 1 && data[0] === S30.E) {
+          sawE = true;
+          return new Promise<void>(() => {});
+        }
+        return inner.write(data);
+      },
+      close: () => {
+        hangCloses++;
+        return inner.close();
+      },
+    };
+  };
+  await assert.rejects(
+    pullResidentsImage(hangConnect, {
+      masterCode: '9999',
+      timing: { ...FAST, cleanupWriteTimeoutMs: 15 },
+    }),
+    /rejected the master code/,
+  );
+  assert.equal(sawE, true);
+  assert.equal(hangCloses, 1);
+
+  // Always-throwing observer must not fail or retry a healthy transfer.
+  const okBoard = new SimBoard();
+  let observerCalls = 0;
+  const image = await pullResidentsImage(okBoard.connect, {
+    masterCode: '1234',
+    timing: FAST,
+    onStatus: () => {
+      observerCalls++;
+      throw new Error('always throwing observer');
+    },
+  });
+  assert.ok(observerCalls > 0);
+  assert.equal(okBoard.connects, 1);
+  assert.deepEqual(image, okBoard.image);
+});
+
+test('M-22a: collectReply preserves valid protoLevel 0x58 in clean, echoed, and fragmented G replies', async () => {
+  for (const { readLimit, prefixEcho } of [
+    { readLimit: Infinity, prefixEcho: false },
+    { readLimit: 1, prefixEcho: false },
+    { readLimit: Infinity, prefixEcho: true },
+    { readLimit: 1, prefixEcho: true },
+  ]) {
+    const board = new SimBoard();
+    board.protocol = 0x58;
+    board.stamp1 = 0x11223344;
+    board.stamp2 = 0x55667788;
+    board.readLimit = readLimit;
+    const inner = await board.connect();
+    let extraEcho = prefixEcho;
+    const stream: ByteStream = prefixEcho
+      ? {
+          ...inner,
+          read: async (count, ms) => {
+            if (extraEcho && board.wire[0]?.includes(S30.G)) {
+              extraEcho = false;
+              if (readLimit === 1) return Uint8Array.of(S30.X);
+              const chunk = await inner.read(count, ms);
+              return Uint8Array.of(S30.X, ...chunk);
+            }
+            return inner.read(count, ms);
+          },
+        }
+      : inner;
+    const info = await handshake(stream, { masterCode: '1234', timing: FAST });
+    assert.equal(info.hasBoardInfo, true, `readLimit=${readLimit}, echo=${prefixEcho}`);
+    assert.equal(info.board[0], 0x58, `readLimit=${readLimit}, echo=${prefixEcho}`);
+    assert.equal(info.stamp1, 0x11223344, `readLimit=${readLimit}, echo=${prefixEcho}`);
+    assert.equal(info.stamp2, 0x55667788, `readLimit=${readLimit}, echo=${prefixEcho}`);
+    assert.ok(board.wire[0]?.includes(S30.I), `proto 0x58 must send I master code`);
+  }
+});
+
+test('M-22e & DM-05: relayCommandLetter validates length/chars, relay onStatus fires on error, and non-Error/abort cause normalize cleanly', async () => {
+  const valid = '0'.repeat(19);
+  assert.equal(relayCommandLetter(valid, '2' + '0'.repeat(18)), 'M');
+  for (const bad of ['', '0'.repeat(18), '0'.repeat(20), '0'.repeat(18) + '3', 'a'.repeat(19)]) {
+    assert.throws(
+      () => relayCommandLetter(bad, valid),
+      (err: unknown) => err instanceof Series30Error && !err.retryable,
+    );
+    assert.throws(
+      () => relayCommandLetter(valid, bad),
+      (err: unknown) => err instanceof Series30Error && !err.retryable,
+    );
+  }
+
+  // relayCall wires onStatus on error and survives throwing onStatus.
+  const silentBoard = new SimBoard();
+  silentBoard.readLimit = 0;
+  const statuses: string[] = [];
+  await assert.rejects(
+    getRelayCodes(silentBoard.connect, {
+      timing: { ...FAST, relayResponseMs: 5 },
+      onStatus: (line) => {
+        statuses.push(line);
+        throw new Error('relay observer failed');
+      },
+    }),
+    /Timed out/,
+  );
+  assert.equal(statuses.length, 1);
+  assert.match(statuses[0] ?? '', /^Error: Timed out/);
+
+  // Non-Error rejection normalization.
+  await assert.rejects(
+    pullResidentsImage(
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- tests non-Error rejection normalization
+      () => Promise.reject('non-error string'),
+      { masterCode: '1234', timing: { ...FAST, sessionRetries: 1 } },
+    ),
+    (err: unknown) => err instanceof Error && err.message === 'non-error string',
+  );
+
+  // AbortSignal.reason preserved as cause.
+  const controller = new AbortController();
+  const reason = new Error('user aborted');
+  controller.abort(reason);
+  await assert.rejects(
+    pullResidentsImage(new SimBoard().connect, {
+      masterCode: '1234',
+      timing: FAST,
+      signal: controller.signal,
+    }),
+    (err: unknown) =>
+      err instanceof Series30Error &&
+      err.code === 'ABORTED' &&
+      !err.retryable &&
+      err.cause === reason,
+  );
+});
+
+test('legacy HTTP status retry parity (v1.x deprecated): 403 and 409 stop retrying; 502 and plain Error retry', async () => {
+  const statusErr = (status: number) => Object.assign(new Error(`http ${status}`), { status });
+  for (const [label, makeErr, expectedConnects] of [
+    ['403', () => statusErr(403), 1],
+    ['409', () => statusErr(409), 1],
+    ['502', () => statusErr(502), 3],
+    ['plain', () => new Error('plain failure'), 3],
+  ] as const) {
+    let connects = 0;
+    await assert.rejects(
+      pullResidentsImage(
+        () => {
+          connects++;
+          return Promise.reject(makeErr());
+        },
+        { masterCode: '1234', timing: { ...FAST, sessionRetries: 3 } },
+      ),
+    );
+    assert.equal(
+      connects,
+      expectedConnects,
+      `Series30 ${label} should connect ${expectedConnects}x`,
+    );
+  }
+});
+
+test('always-throwing onProgress during sendResidentsImage completes in one connect', async () => {
+  const board = new SimBoard();
+  let progressCalls = 0;
+  const result = await sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 42), {
+    masterCode: '1234',
+    timing: FAST,
+    onProgress: () => {
+      progressCalls++;
+      throw new Error('progress UI crash');
+    },
+  });
+  assert.equal(result.outcome, 'sent');
+  assert.equal(board.connects, 1);
+  assert.ok(progressCalls > 0);
+});
+
+test('Series30 normalizes raw DOMException-style AbortError from factory, read, and relayCall when signal is aborted', async () => {
+  const factoryAbort = new AbortController();
+  const factoryReason = new Error('s30 factory cancel');
+  await assert.rejects(
+    pullResidentsImage(
+      () => {
+        factoryAbort.abort(factoryReason);
+        return Promise.reject(new DOMException('aborted in open', 'AbortError'));
+      },
+      { masterCode: '1234', timing: FAST, signal: factoryAbort.signal },
+    ),
+    (err: unknown) =>
+      err instanceof Series30Error &&
+      err.code === 'ABORTED' &&
+      !err.retryable &&
+      err.cause === factoryReason,
+  );
+
+  const readAbort = new AbortController();
+  const readReason = new Error('s30 read cancel');
+  const readBoard = new SimBoard();
+  const readConnect = async (): Promise<ByteStream> => {
+    const inner = await readBoard.connect();
+    let reads = 0;
+    return {
+      ...inner,
+      read: (count, ms, signal) => {
+        reads++;
+        if (reads === 2) {
+          readAbort.abort(readReason);
+          return Promise.reject(new DOMException('aborted in read', 'AbortError'));
+        }
+        return inner.read(count, ms, signal);
+      },
+    };
+  };
+  await assert.rejects(
+    pullResidentsImage(readConnect, {
+      masterCode: '1234',
+      timing: FAST,
+      signal: readAbort.signal,
+    }),
+    (err: unknown) =>
+      err instanceof Series30Error &&
+      err.code === 'ABORTED' &&
+      !err.retryable &&
+      err.cause === readReason,
+  );
+  assert.equal(readBoard.wire[0]?.at(-1), S30.E);
+
+  // relayCall: factory rejection on abort.
+  const relayFactoryAbort = new AbortController();
+  const relayFactoryReason = new Error('relay factory cancel');
+  await assert.rejects(
+    getRelayCodes(
+      () => {
+        relayFactoryAbort.abort(relayFactoryReason);
+        return Promise.reject(new DOMException('aborted in relay open', 'AbortError'));
+      },
+      { timing: FAST, signal: relayFactoryAbort.signal },
+    ),
+    (err: unknown) =>
+      err instanceof Series30Error &&
+      err.code === 'ABORTED' &&
+      !err.retryable &&
+      err.cause === relayFactoryReason,
+  );
+
+  // relayCall: read rejection on abort.
+  const relayReadAbort = new AbortController();
+  const relayReadReason = new Error('relay read cancel');
+  const relayBoard = new SimBoard();
+  const relayConnect = async (): Promise<ByteStream> => {
+    const inner = await relayBoard.connect();
+    return {
+      ...inner,
+      read: () => {
+        relayReadAbort.abort(relayReadReason);
+        return Promise.reject(new DOMException('aborted in relay read', 'AbortError'));
+      },
+    };
+  };
+  await assert.rejects(
+    getRelayCodes(relayConnect, { timing: FAST, signal: relayReadAbort.signal }),
+    (err: unknown) =>
+      err instanceof Series30Error &&
+      err.code === 'ABORTED' &&
+      !err.retryable &&
+      err.cause === relayReadReason,
+  );
+});
+
+test('R2-1 & R3-2: collectReply handles echoed fragmented G replies, nine echoes + delayed G, and nine echoes + no-info', async () => {
+  const gBytes = (proto: number, s1: number, s2: number): Uint8Array => {
+    const out = new Uint8Array(9);
+    out[0] = proto;
+    const view = new DataView(out.buffer);
+    view.setUint32(1, s1, true);
+    view.setUint32(5, s2, true);
+    return out;
+  };
+  const scriptedStream = (board: SimBoard, gReads: Uint8Array[]): ByteStream => {
+    let idx = 0;
+    let inG = false;
+    const innerP = board.connect();
+    return {
+      async write(data) {
+        const inner = await innerP;
+        if (inG && (data[0] === S30.I || data[0] === S30.X || data[0] === S30.A)) {
+          inG = false;
+          await inner.drain(0);
+        }
+        const res = await inner.write(data);
+        if (data.length === 1 && data[0] === S30.G) {
+          inG = true;
+          await inner.drain(0);
+        }
+        return res;
+      },
+      async read(count, ms, signal) {
+        const inner = await innerP;
+        if (inG && idx < gReads.length) {
+          const next = gReads[idx++] ?? new Uint8Array(0);
+          return next;
+        }
+        return inner.read(count, ms, signal);
+      },
+      async drain(ms) {
+        return (await innerP).drain(ms);
+      },
+      async close() {
+        return (await innerP).close();
+      },
+    };
+  };
+  const makeBoard = (protocol: number, stamp1: number, stamp2: number): SimBoard => {
+    const b = new SimBoard();
+    b.protocol = protocol;
+    b.stamp1 = stamp1;
+    b.stamp2 = stamp2;
+    return b;
+  };
+  const timing = { ...FAST, handshakeMs: 5, retryTimeoutMs: 60 };
+
+  // 1. Spare echo + 0x50 reply split 8+1 with an empty read between.
+  const b50 = makeBoard(0x50, 0x11223344, 0x55667788);
+  const full50 = gBytes(0x50, b50.stamp1, b50.stamp2);
+  const info50 = await handshake(
+    scriptedStream(b50, [
+      Uint8Array.of(S30.X, ...full50.subarray(0, 8)),
+      new Uint8Array(0),
+      full50.subarray(8),
+    ]),
+    { masterCode: '1234', timing },
+  );
+  assert.equal(info50.hasBoardInfo, true);
+  assert.equal(info50.board[0], 0x50);
+  assert.equal(info50.stamp1, 0x11223344);
+  assert.equal(info50.stamp2, 0x55667788);
+  assert.ok(b50.wire[0]?.includes(S30.I));
+
+  // 2. Spare echo + 0x45 reply split 8+1 with an empty read between (no 'I' sent).
+  const b45 = makeBoard(0x45, 0x01020304, 0x05060708);
+  const full45 = gBytes(0x45, b45.stamp1, b45.stamp2);
+  const info45 = await handshake(
+    scriptedStream(b45, [
+      Uint8Array.of(S30.X, ...full45.subarray(0, 8)),
+      new Uint8Array(0),
+      full45.subarray(8),
+    ]),
+    { masterCode: '1234', timing },
+  );
+  assert.equal(info45.hasBoardInfo, true);
+  assert.equal(info45.board[0], 0x45);
+  assert.equal(info45.stamp1, 0x01020304);
+  assert.equal(info45.stamp2, 0x05060708);
+  assert.equal(b45.wire[0]?.includes(S30.I), false);
+
+  // 3. Nine echoes followed by a delayed full G reply (0x50).
+  const bEcho9 = makeBoard(0x50, 0xaabbccdd, 0x12345678);
+  const fullEcho9 = gBytes(0x50, bEcho9.stamp1, bEcho9.stamp2);
+  const infoEcho9 = await handshake(
+    scriptedStream(bEcho9, [new Uint8Array(9).fill(S30.X), new Uint8Array(0), fullEcho9]),
+    { masterCode: '1234', timing },
+  );
+  assert.equal(infoEcho9.hasBoardInfo, true);
+  assert.equal(infoEcho9.board[0], 0x50);
+  assert.equal(infoEcho9.stamp1, 0xaabbccdd);
+  assert.equal(infoEcho9.stamp2, 0x12345678);
+
+  // 4. Nine echoes followed by a one-byte no-info reply.
+  const bNoInfo = makeBoard(0x45, 0, 0);
+  bNoInfo.noBoardInfo = true;
+  const infoNoInfo = await handshake(
+    scriptedStream(bNoInfo, [
+      new Uint8Array(9).fill(S30.X),
+      new Uint8Array(0),
+      Uint8Array.of(0x45),
+    ]),
+    { masterCode: '1234', timing },
+  );
+  assert.equal(infoNoInfo.hasBoardInfo, false);
+  assert.equal(bNoInfo.wire[0]?.includes(S30.I), false);
+});
+
+test('R3-1 & R3-3: Series30 handles Object.create(null) rejection with cleanup and preserves plain-object status retry rules', async () => {
+  const nullProto: unknown = Object.create(null);
+  const board = new SimBoard();
+  let closeCalls = 0;
+  let reads = 0;
+  const connect = async (): Promise<ByteStream> => {
+    const inner = await board.connect();
+    return {
+      ...inner,
+      read: (count, ms, signal) => {
+        reads++;
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- tests Object.create(null) rejection cleanup
+        if (reads === 2) return Promise.reject(nullProto);
+        return inner.read(count, ms, signal);
+      },
+      close: () => {
+        closeCalls++;
+        return inner.close();
+      },
+    };
+  };
+  await assert.rejects(
+    pullResidentsImage(connect, {
+      masterCode: '1234',
+      timing: { ...FAST, sessionRetries: 1 },
+    }),
+    (err: unknown) =>
+      err instanceof Error && err.message === 'Non-error rejection' && err.cause === nullProto,
+  );
+  assert.equal(board.wire[0]?.at(-1), S30.E);
+  assert.equal(closeCalls, 1);
+
+  for (const [obj, expectedConnects] of [
+    [{ status: 403, message: 'Forbidden' }, 1],
+    [{ status: 409 }, 1],
+    [{ status: 502 }, 3],
+  ] as const) {
+    let connects = 0;
+    await assert.rejects(
+      pullResidentsImage(
+        () => {
+          connects++;
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- tests plain-object status normalization
+          return Promise.reject(obj);
+        },
+        { masterCode: '1234', timing: { ...FAST, sessionRetries: 3 } },
+      ),
+      (err: unknown) => err instanceof Error && err.cause === obj,
+    );
+    assert.equal(connects, expectedConnects, `Series30 plain object status ${obj.status}`);
+  }
+});
+
+test('R3-4: standalone handshake normalizes raw abort without closing caller stream, and runner overrides retryable ABORTED error', async () => {
+  const hsAbort = new AbortController();
+  const hsReason = new Error('standalone s30 abort');
+  const board = new SimBoard();
+  const inner = await board.connect();
+  let closeCalls = 0;
+  const stream: ByteStream = {
+    ...inner,
+    read: () => {
+      hsAbort.abort(hsReason);
+      return Promise.reject(new DOMException('raw abort', 'AbortError'));
+    },
+    close: () => {
+      closeCalls++;
+      return inner.close();
+    },
+  };
+  await assert.rejects(
+    handshake(stream, { masterCode: '1234', timing: FAST, signal: hsAbort.signal }),
+    (err: unknown) =>
+      err instanceof Series30Error &&
+      err.code === 'ABORTED' &&
+      !err.retryable &&
+      err.cause === hsReason,
+  );
+  assert.equal(closeCalls, 0, 'standalone handshake must not close caller stream');
+
+  const factoryAbort = new AbortController();
+  const factoryReason = new Error('override stale aborted');
+  await assert.rejects(
+    pullResidentsImage(
+      () => {
+        factoryAbort.abort(factoryReason);
+        return Promise.reject(new ProtocolError('stale', true, { code: 'ABORTED' }));
+      },
+      { masterCode: '1234', timing: FAST, signal: factoryAbort.signal },
+    ),
+    (err: unknown) =>
+      err instanceof Series30Error &&
+      err.code === 'ABORTED' &&
+      !err.retryable &&
+      err.cause === factoryReason,
+  );
+});
+
+test('R2-5: cancel arriving during cleanup preserves original error, closes once, and does not retry', async () => {
+  // 1. Series 30 send refused with BOARD_CHANGED_OUT_OF_BAND, aborted during 'E' write.
+  const sendBoard = stampedBoard(STAMPED.stamp1, STAMPED.stamp2 + 1);
+  const sendAbort = new AbortController();
+  let sendCloses = 0;
+  const sendConnect = async (): Promise<ByteStream> => {
+    const inner = await sendBoard.connect();
+    return {
+      ...inner,
+      write: (data, signal) => {
+        if (data.length === 1 && data[0] === S30.E) sendAbort.abort(new Error('late cancel'));
+        return inner.write(data, signal);
+      },
+      close: () => {
+        sendCloses++;
+        return inner.close();
+      },
+    };
+  };
+  await assert.rejects(
+    sendResidentsImage(sendConnect, pattern(S30_IMAGE_SIZE, 21), {
+      masterCode: '1234',
+      timing: FAST,
+      expectedStamps: STAMPED,
+      signal: sendAbort.signal,
+    }),
+    (err: unknown) =>
+      err instanceof Series30Error && err.code === 'BOARD_CHANGED_OUT_OF_BAND' && !err.retryable,
+  );
+  assert.equal(sendBoard.connects, 1);
+  assert.equal(sendCloses, 1);
+
+  // 2. relayCall read timeout, aborted during close().
+  const relayBoard = new SimBoard();
+  relayBoard.readLimit = 0;
+  const relayAbort = new AbortController();
+  let relayCloses = 0;
+  const relayConnect = async (): Promise<ByteStream> => {
+    const inner = await relayBoard.connect();
+    return {
+      ...inner,
+      close: () => {
+        relayCloses++;
+        relayAbort.abort(new Error('late relay cancel'));
+        return inner.close();
+      },
+    };
+  };
+  await assert.rejects(
+    getRelayCodes(relayConnect, {
+      timing: { ...FAST, relayResponseMs: 5 },
+      signal: relayAbort.signal,
+    }),
+    (err: unknown) =>
+      err instanceof Series30Error &&
+      err.code !== 'ABORTED' &&
+      /Timed out after 0 of 3 bytes/.test(err.message),
+  );
+  assert.equal(relayCloses, 1);
+});
+
+test('collectReply preserves 0x58 replies whose stamp1 starts with one to four 0x58 bytes (clean, echoed, fragmented)', async () => {
+  for (const stamp1 of [0x11223358, 0x11225858, 0x6a585858, 0x58585858]) {
+    for (const { readLimit, prefixEcho } of [
+      { readLimit: Infinity, prefixEcho: false },
+      { readLimit: Infinity, prefixEcho: true },
+      { readLimit: 1, prefixEcho: false },
+      { readLimit: 1, prefixEcho: true },
+    ]) {
+      const board = new SimBoard();
+      board.protocol = 0x58;
+      board.stamp1 = stamp1;
+      board.stamp2 = 0x55667788;
+      board.readLimit = readLimit;
+      const inner = await board.connect();
+      let extraEcho = prefixEcho;
+      const stream: ByteStream = prefixEcho
+        ? {
+            ...inner,
+            read: async (count, ms, signal) => {
+              if (extraEcho && board.wire[0]?.includes(S30.G)) {
+                extraEcho = false;
+                if (readLimit === 1) return Uint8Array.of(S30.X);
+                const chunk = await inner.read(count, ms, signal);
+                return Uint8Array.of(S30.X, ...chunk);
+              }
+              return inner.read(count, ms, signal);
+            },
+          }
+        : inner;
+      const info = await handshake(stream, { masterCode: '1234', timing: FAST });
+      const label = `stamp1=0x${stamp1.toString(16)}, readLimit=${readLimit}, echo=${prefixEcho}`;
+      assert.equal(info.hasBoardInfo, true, label);
+      assert.equal(info.board[0], 0x58, label);
+      assert.equal(info.stamp1, stamp1, label);
+      assert.equal(info.stamp2, 0x55667788, label);
+      assert.ok(board.wire[0]?.includes(S30.I), label);
+    }
+  }
 });

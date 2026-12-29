@@ -110,6 +110,7 @@ export const GATE_SETTING_KINDS = [
 
 export type GateSettingKind = (typeof GATE_SETTING_KINDS)[number];
 
+/** @deprecated Removed in v2.0.0 */
 export const isGateSettingKind = (value: unknown): value is GateSettingKind =>
   (GATE_SETTING_KINDS as readonly unknown[]).includes(value);
 

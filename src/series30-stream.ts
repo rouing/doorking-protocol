@@ -13,24 +13,21 @@
  */
 
 import {
+  DEFAULT_CLEANUP_WRITE_TIMEOUT_MS,
+  ProtocolError,
   checkAborted as assertNotAborted,
   concatBytes,
   hexByte as hex,
+  normalizeAbortError,
+  runProtocolSession,
+  safeCall,
   sleepAbortable,
+  withTimeout,
+  type ByteStream,
+  type StreamFactory,
 } from './stream-utils.ts';
 
-/** A raw duplex byte link to the gate (TCP socket, serial port, Web Serial port, or a test double). */
-export interface ByteStream {
-  /** Resolves with 1..count bytes as soon as any are available, or an empty array after timeoutMs (0 = only what is buffered). */
-  read(count: number, timeoutMs: number): Promise<Uint8Array>;
-  write(data: Uint8Array): Promise<void>;
-  /** Waits durationMs, then discards everything received so far. */
-  drain(durationMs: number): Promise<void>;
-  close(): Promise<void>;
-}
-
-/** Opens a fresh link (each session attempt uses its own, as DoorKing32 does). */
-export type StreamFactory = () => Promise<ByteStream>;
+export type { ByteStream, StreamFactory };
 
 /**
  * Timers, defaulting to DoorKing32's "RS232 Communications" registry defaults (FUN_004ce350) and the waits hard-coded in
@@ -57,39 +54,40 @@ export interface Series30Timing {
   sendWireMs: number;
   /** After the 'E' abort byte, before closing (FUN_004c8e60 Sleep(500)). */
   abortDelayMs: number;
+  /** Upper bound for the best-effort 'E' abort write before closing. */
+  cleanupWriteTimeoutMs?: number;
   /** SessionRetryLimit (3): connection attempts per session. */
   sessionRetries: number;
 }
 
 const S30_IMAGE_SIZE_BYTES = 0x20000;
-export const DEFAULT_SERIES30_TIMING: Readonly<Series30Timing> = Object.freeze({
-  preFlushMs: 1000,
-  handshakeMs: 100,
-  commMs: 400,
-  retryTimeoutMs: 5000,
-  idleTimeoutMs: 10_000,
-  relayPreFlushMs: 250,
-  relaySetDelayMs: 50,
-  relayResponseMs: 30_000,
-  sendWireMs: Math.floor((S30_IMAGE_SIZE_BYTES * 10) / 9600) * 1000,
-  abortDelayMs: 500,
-  sessionRetries: 3,
-});
+export const DEFAULT_SERIES30_TIMING: Readonly<Series30Timing & { cleanupWriteTimeoutMs: number }> =
+  Object.freeze({
+    preFlushMs: 1000,
+    handshakeMs: 100,
+    commMs: 400,
+    retryTimeoutMs: 5000,
+    idleTimeoutMs: 10_000,
+    relayPreFlushMs: 250,
+    relaySetDelayMs: 50,
+    relayResponseMs: 30_000,
+    sendWireMs: Math.floor((S30_IMAGE_SIZE_BYTES * 10) / 9600) * 1000,
+    abortDelayMs: 500,
+    cleanupWriteTimeoutMs: DEFAULT_CLEANUP_WRITE_TIMEOUT_MS,
+    sessionRetries: 3,
+  });
 
-export type Series30ErrorCode = 'BOARD_CHANGED_OUT_OF_BAND';
+export type Series30ErrorCode = 'BOARD_CHANGED_OUT_OF_BAND' | 'ABORTED';
 
 /**
  * A protocol failure; retryable = false for answers another attempt cannot change (wrong master code, wrong board, cancel).
- * code names a failure the caller acts on ('BOARD_CHANGED_OUT_OF_BAND').
+ * code names a failure the caller acts on ('BOARD_CHANGED_OUT_OF_BAND', 'ABORTED').
  */
-export class Series30Error extends Error {
-  readonly retryable: boolean;
-  readonly code?: Series30ErrorCode;
-  constructor(message: string, retryable = true, code?: Series30ErrorCode) {
-    super(message);
+export class Series30Error extends ProtocolError {
+  declare readonly code?: Series30ErrorCode;
+  constructor(message: string, retryable = true, code?: Series30ErrorCode, options?: ErrorOptions) {
+    super(message, retryable, code !== undefined ? { ...options, code } : options);
     this.name = 'Series30Error';
-    this.retryable = retryable;
-    if (code !== undefined) this.code = code;
   }
 }
 
@@ -111,7 +109,9 @@ export const S30 = Object.freeze({
   R: 0x52,
   T: 0x54,
   X: 0x58,
+  /** @deprecated Removed in v2.0.0 */
   Y: 0x59,
+  /** @deprecated Removed in v2.0.0 */
   Z: 0x5a,
 });
 
@@ -168,10 +168,17 @@ export interface Series30Options {
   firmwareRange?: readonly [number, number];
 }
 
-const abortedError30 = () => new Series30Error('Transfer aborted', false);
-const checkAborted = (signal?: AbortSignal): void => assertNotAborted(signal, abortedError30);
+const abortedError30 = (signal?: AbortSignal) =>
+  new Series30Error(
+    'Transfer aborted',
+    false,
+    'ABORTED',
+    signal?.reason !== undefined ? { cause: signal.reason } : undefined,
+  );
+const checkAborted = (signal?: AbortSignal): void =>
+  assertNotAborted(signal, () => abortedError30(signal));
 const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
-  sleepAbortable(ms, signal, abortedError30);
+  sleepAbortable(ms, signal, () => abortedError30(signal));
 
 const timingOf = (timing?: Partial<Series30Timing>): Series30Timing => ({
   ...DEFAULT_SERIES30_TIMING,
@@ -194,11 +201,19 @@ const putU32le = (bytes: Uint8Array, at: number, value: number): void => {
   bytes[at + 3] = (value >>> 24) & 0xff;
 };
 
+const RELAY_CODES_RE = /^[012]{19}$/;
+
 /**
  * The SetRelays command letter (DoorKing32 FUN_004f1c20): compares relays 11-18 and 3-10 of the current and desired
  * states. Both unchanged 'M', only 3-10 changed 'R', only 11-18 changed 'P', both changed 'T'.
  */
 export function relayCommandLetter(current: string, desired: string): 'M' | 'P' | 'R' | 'T' {
+  if (!RELAY_CODES_RE.test(current) || !RELAY_CODES_RE.test(desired)) {
+    throw new Series30Error(
+      `Relay states must be ${RELAY_COUNT} characters of '0', '1', or '2'`,
+      false,
+    );
+  }
   const upperSame = current.slice(11, 19) === desired.slice(11, 19);
   const lowerSame = current.slice(3, 11) === desired.slice(3, 11);
   if (upperSame) return lowerSame ? 'M' : 'R';
@@ -292,7 +307,7 @@ async function readExactly(
   let got = 0;
   while (got < count) {
     checkAborted(signal);
-    const part = await stream.read(Math.min(CHUNK, count - got), idleMs);
+    const part = await stream.read(Math.min(CHUNK, count - got), idleMs, signal);
     checkAborted(signal);
     if (!part.length) {
       throw new Series30Error(
@@ -316,7 +331,7 @@ async function preFlush(
 ): Promise<void> {
   for (let round = 0; round < 30; round++) {
     checkAborted(signal);
-    const junk = await stream.read(CHUNK, t.preFlushMs);
+    const junk = await stream.read(CHUNK, t.preFlushMs, signal);
     checkAborted(signal);
     if (!junk.length) return;
     log(`Pre-flushed ${junk.length} bytes`);
@@ -334,11 +349,11 @@ async function wakeAndSend(
   const tries = polls(t.retryTimeoutMs, t.handshakeMs);
   for (let i = 0; i <= tries; i++) {
     checkAborted(signal);
-    await stream.write(one(S30.X));
-    const reply = await stream.read(CHUNK, t.handshakeMs);
+    await stream.write(one(S30.X), signal);
+    const reply = await stream.read(CHUNK, t.handshakeMs, signal);
     checkAborted(signal);
     if (reply.length && byteAt(reply, reply.length - 1) === S30.X) {
-      await stream.write(one(cmd));
+      await stream.write(one(cmd), signal);
       return;
     }
   }
@@ -347,30 +362,42 @@ async function wakeAndSend(
   );
 }
 
-// Collects a 'G'/'A' reply: leading 'X' echoes are skipped, then polls until at least want bytes came.
+// Collects a 'G'/'A' reply: leading 'X' echoes are skipped; if `allowLeadingX` and the loop ends with
+// 1..5 missing bytes after skipping at least that many `0x58`s (protocol byte plus the four bytes of stamp 1),
+// restore them while keeping nine echoes plus a one-byte no-info reply (missing 8) as no board info.
 async function collectReply(
   stream: ByteStream,
   want: number,
   t: Series30Timing,
   signal?: AbortSignal,
+  allowLeadingX = false,
 ): Promise<Uint8Array> {
   const parts: Uint8Array[] = [];
   let skipping = true;
+  let skippedX = 0;
   let got = 0;
-  const deadline = Date.now() + t.retryTimeoutMs;
+  const deadline = performance.now() + t.retryTimeoutMs;
   const ceiling = polls(t.retryTimeoutMs, t.handshakeMs) + 1 + want * 4;
-  for (let i = 0; i < ceiling && got < want && Date.now() <= deadline; i++) {
+  for (let i = 0; i < ceiling && got < want && performance.now() <= deadline; i++) {
     checkAborted(signal);
-    let part = await stream.read(CHUNK, t.handshakeMs);
+    let part = await stream.read(CHUNK, t.handshakeMs, signal);
     checkAborted(signal);
     if (skipping) {
       const first = part.findIndex((byte) => byte !== S30.X);
-      if (first < 0) continue;
+      if (first < 0) {
+        skippedX += part.length;
+        continue;
+      }
+      skippedX += first;
       skipping = false;
       part = part.subarray(first);
     }
     parts.push(part);
     got += part.length;
+  }
+  const missing = want - got;
+  if (allowLeadingX && missing >= 1 && missing <= 5 && skippedX >= missing) {
+    parts.unshift(new Uint8Array(missing).fill(S30.X));
   }
   return concatBytes(parts);
 }
@@ -386,7 +413,7 @@ async function expectX(
   const tries = polls(t.retryTimeoutMs, t.commMs);
   for (let i = 0; i <= tries; i++) {
     checkAborted(signal);
-    const reply = await stream.read(1, t.commMs);
+    const reply = await stream.read(1, t.commMs, signal);
     checkAborted(signal);
     if (!reply.length) continue;
     const byte = byteAt(reply, 0);
@@ -404,108 +431,106 @@ export async function handshake(
   stream: ByteStream,
   options: Series30Options,
 ): Promise<Series30BoardInfo> {
-  const t = timingOf(options.timing);
   const { signal } = options;
-  checkAborted(signal);
-  const digits = masterCodeBytes(options.masterCode);
-  await wakeAndSend(stream, S30.G, t, signal);
-  const g = await collectReply(stream, 9, t, signal);
-  const board = g.length === 9 ? g : Uint8Array.of(NO_BOARD_INFO, 0, 0, 0, 0, 0, 0, 0, 0);
-  const protoLevel = byteAt(board, 0);
-  const takesI = protoLevel >= 0x50 && protoLevel <= 0x59;
-  if (takesI) {
-    checkAborted(signal);
-    await stream.write(concatBytes([one(S30.I), digits]));
-    await expectX(stream, t, "'I' send master code", false, signal);
-  }
-  await wakeAndSend(stream, S30.A, t, signal);
-  const config = await collectReply(stream, 12, t, signal);
-  if (config.length !== 12)
-    throw new Series30Error(
-      `The gate's configuration reply was ${config.length} bytes, expected 12`,
-    );
-  const echoed = protoLevel < 0x50 ? digits : Uint8Array.of(S30.A, S30.A, S30.A, S30.A);
-  if (!echoed.every((byte, i) => byteAt(config, i) === byte))
-    throw new Series30Error('The gate rejected the master code', false);
-  const firmware = byteAt(config, 11);
-  const [lo, hi] = options.firmwareRange ?? DEFAULT_FIRMWARE_RANGE;
-  if (firmware < lo || firmware > hi) {
-    throw new Series30Error(
-      `The board in the field is not compatible (firmware ${hex(firmware)}; this gate needs ${hex(lo)}-${hex(hi)})`,
-      false,
-    );
-  }
-  const memEnd = (byteAt(config, 4) << 16) | (byteAt(config, 5) << 8) | byteAt(config, 6);
-  const capacity = Math.floor((memEnd - S30_HEADER_LEN) / 20);
-  if (options.expectedCapacity !== undefined && capacity !== options.expectedCapacity) {
-    throw new Series30Error(
-      `Memory size error: the board holds ${capacity} directory entries, expected ${options.expectedCapacity}`,
-      false,
-    );
-  }
-  checkAborted(signal);
-  await stream.write(concatBytes([one(S30.F), encodeClock((options.now ?? (() => new Date()))())]));
-  await expectX(stream, t, 'timestamp', true, signal);
-  if (protoLevel !== NO_BOARD_INFO && (protoLevel < 0x3c || protoLevel > 0x59)) {
-    throw new Series30Error(
-      `The board in the field is not compatible (protocol ${hex(protoLevel)})`,
-      false,
-    );
-  }
-  const hasBoardInfo = protoLevel !== NO_BOARD_INFO;
-  return {
-    board,
-    config,
-    hasBoardInfo,
-    firmware,
-    capacity,
-    stamp1: hasBoardInfo ? u32le(board, 1) : 0,
-    stamp2: hasBoardInfo ? u32le(board, 5) : 0,
-  };
-}
-
-// Clean end: 'X' then close.
-async function endClean(stream: ByteStream, sendX = true): Promise<void> {
   try {
-    if (sendX) await stream.write(one(S30.X));
-  } finally {
-    await stream.close();
+    const t = timingOf(options.timing);
+    checkAborted(signal);
+    const digits = masterCodeBytes(options.masterCode);
+    await wakeAndSend(stream, S30.G, t, signal);
+    const g = await collectReply(stream, 9, t, signal, true);
+    const board = g.length === 9 ? g : Uint8Array.of(NO_BOARD_INFO, 0, 0, 0, 0, 0, 0, 0, 0);
+    const protoLevel = byteAt(board, 0);
+    const takesI = protoLevel >= 0x50 && protoLevel <= 0x59;
+    if (takesI) {
+      checkAborted(signal);
+      await stream.write(concatBytes([one(S30.I), digits]), signal);
+      await expectX(stream, t, "'I' send master code", false, signal);
+    }
+    await wakeAndSend(stream, S30.A, t, signal);
+    const config = await collectReply(stream, 12, t, signal);
+    if (config.length !== 12)
+      throw new Series30Error(
+        `The gate's configuration reply was ${config.length} bytes, expected 12`,
+      );
+    const echoed = protoLevel < 0x50 ? digits : Uint8Array.of(S30.A, S30.A, S30.A, S30.A);
+    if (!echoed.every((byte, i) => byteAt(config, i) === byte))
+      throw new Series30Error('The gate rejected the master code', false);
+    const firmware = byteAt(config, 11);
+    const [lo, hi] = options.firmwareRange ?? DEFAULT_FIRMWARE_RANGE;
+    if (firmware < lo || firmware > hi) {
+      throw new Series30Error(
+        `The board in the field is not compatible (firmware ${hex(firmware)}; this gate needs ${hex(lo)}-${hex(hi)})`,
+        false,
+      );
+    }
+    const memEnd = (byteAt(config, 4) << 16) | (byteAt(config, 5) << 8) | byteAt(config, 6);
+    const capacity = Math.floor((memEnd - S30_HEADER_LEN) / 20);
+    if (options.expectedCapacity !== undefined && capacity !== options.expectedCapacity) {
+      throw new Series30Error(
+        `Memory size error: the board holds ${capacity} directory entries, expected ${options.expectedCapacity}`,
+        false,
+      );
+    }
+    checkAborted(signal);
+    await stream.write(
+      concatBytes([one(S30.F), encodeClock((options.now ?? (() => new Date()))())]),
+      signal,
+    );
+    await expectX(stream, t, 'timestamp', true, signal);
+    if (protoLevel !== NO_BOARD_INFO && (protoLevel < 0x3c || protoLevel > 0x59)) {
+      throw new Series30Error(
+        `The board in the field is not compatible (protocol ${hex(protoLevel)})`,
+        false,
+      );
+    }
+    const hasBoardInfo = protoLevel !== NO_BOARD_INFO;
+    return {
+      board,
+      config,
+      hasBoardInfo,
+      firmware,
+      capacity,
+      stamp1: hasBoardInfo ? u32le(board, 1) : 0,
+      stamp2: hasBoardInfo ? u32le(board, 5) : 0,
+    };
+  } catch (err) {
+    throw normalizeAbortError(err, signal, abortedError30);
   }
 }
 
-// Abort (FUN_004c8e60): 'E', a pause, then close; errors are swallowed.
+// Abort (FUN_004c8e60): 'E' (bounded, ignoring abort signal), a pause, then close; errors are swallowed.
 async function abortStream(stream: ByteStream, t: Series30Timing): Promise<void> {
   try {
-    await stream.write(one(S30.E));
+    await withTimeout(
+      stream.write(one(S30.E)),
+      t.cleanupWriteTimeoutMs ?? DEFAULT_CLEANUP_WRITE_TIMEOUT_MS,
+    );
     await sleep(t.abortDelayMs);
   } catch {
-    /* link already gone */
+    /* link already gone or cleanup write timed out */
+  } finally {
+    await stream.close().catch(() => {});
   }
-  await stream.close().catch(() => {});
 }
 
 // Runs one session with retries: each attempt connects, pre-flushes, shakes hands and runs body.
 async function runSession<T>(
   connect: StreamFactory,
   options: Series30Options,
-  body: (
-    stream: ByteStream,
-    info: Series30BoardInfo,
-    t: Series30Timing,
-  ) => Promise<{ value: T; sentX?: boolean }>,
+  body: (stream: ByteStream, info: Series30BoardInfo, t: Series30Timing) => Promise<T>,
 ): Promise<T> {
   const t = timingOf(options.timing);
-  const log = options.onStatus ?? (() => {});
+  const log = (line: string) => safeCall(options.onStatus, line);
   const { signal } = options;
   checkAborted(signal);
   masterCodeBytes(options.masterCode);
-  let lastError: Error = new Series30Error('No session attempt was made');
-  for (let attempt = 1; attempt <= Math.max(1, t.sessionRetries); attempt++) {
-    let stream: ByteStream | null = null;
-    try {
-      checkAborted(signal);
-      if (attempt > 1) log(`Retrying (attempt ${attempt} of ${t.sessionRetries})`);
-      stream = await connect();
+  return runProtocolSession<ByteStream, T>({
+    sessionRetries: t.sessionRetries,
+    signal,
+    onStatus: options.onStatus,
+    makeAbortError: abortedError30,
+    open: (s) => connect(s),
+    run: async (stream) => {
       await preFlush(stream, t, log, signal);
       const info = await handshake(stream, { ...options, timing: t });
       const maskedConfig =
@@ -513,23 +538,11 @@ async function runSession<T>(
           ? `** ** ** ** ${[...info.config.subarray(4)].map(hex).join(' ')}`.trim()
           : [...info.config].map(() => '**').join(' ');
       log(`Board ${[...info.board].map(hex).join(' ')}; config ${maskedConfig}`);
-      const { value, sentX } = await body(stream, info, t);
-      await endClean(stream, !sentX);
-      return value;
-    } catch (err) {
-      lastError = err as Error;
-      log(`Error: ${lastError.message}`);
-      if (stream) await abortStream(stream, t);
-      if (signal?.aborted) break;
-      const retryable = !(lastError instanceof Series30Error) || lastError.retryable;
-      const status =
-        'status' in lastError && typeof lastError.status === 'number'
-          ? lastError.status
-          : undefined;
-      if (!retryable || (status !== undefined && status !== 502)) break;
-    }
-  }
-  throw lastError;
+      return body(stream, info, t);
+    },
+    closeSuccess: (stream) => stream.close(),
+    closeError: (stream) => abortStream(stream, t),
+  });
 }
 
 /** Pulls the whole board image ('B', 131,072 bytes, then 'X'). */
@@ -537,10 +550,10 @@ export async function pullResidentsImage(
   connect: StreamFactory,
   options: Series30Options,
 ): Promise<Uint8Array> {
-  const log = options.onStatus ?? (() => {});
+  const log = (line: string) => safeCall(options.onStatus, line);
   return runSession(connect, options, async (stream, _info, t) => {
     checkAborted(options.signal);
-    await stream.write(one(S30.B));
+    await stream.write(one(S30.B), options.signal);
     log('Receiving the board image');
     let step = 0;
     const image = await readExactly(
@@ -549,15 +562,15 @@ export async function pullResidentsImage(
       t.idleTimeoutMs,
       options.signal,
       (total) => {
-        options.onProgress?.(Math.min(100, Math.round((total / S30_IMAGE_SIZE) * 100)));
+        safeCall(options.onProgress, Math.min(100, Math.round((total / S30_IMAGE_SIZE) * 100)));
         if (total >= (step + 1) * 32_768) {
           step = Math.floor(total / 32_768);
           log(`Received ${total.toLocaleString('en-US')} bytes`);
         }
       },
     );
-    await stream.write(one(S30.X));
-    return { value: image, sentX: true };
+    await stream.write(one(S30.X), options.signal);
+    return image;
   });
 }
 
@@ -566,10 +579,10 @@ export async function pullTransactionsImage(
   connect: StreamFactory,
   options: Series30Options,
 ): Promise<Uint8Array> {
-  const log = options.onStatus ?? (() => {});
+  const log = (line: string) => safeCall(options.onStatus, line);
   return runSession(connect, options, async (stream, _info, t) => {
     checkAborted(options.signal);
-    await stream.write(one(S30.C));
+    await stream.write(one(S30.C), options.signal);
     log('Receiving transactions');
     let step = 0;
     const data = await readExactly(
@@ -578,15 +591,18 @@ export async function pullTransactionsImage(
       t.idleTimeoutMs,
       options.signal,
       (total) => {
-        options.onProgress?.(Math.min(100, Math.round((total / S30_TRANSACTIONS_SIZE) * 100)));
+        safeCall(
+          options.onProgress,
+          Math.min(100, Math.round((total / S30_TRANSACTIONS_SIZE) * 100)),
+        );
         if (total >= (step + 1) * 25_000) {
           step = Math.floor(total / 25_000);
           log(`Received ${total.toLocaleString('en-US')} bytes`);
         }
       },
     );
-    await stream.write(one(S30.X));
-    return { value: data, sentX: true };
+    await stream.write(one(S30.X), options.signal);
+    return data;
   });
 }
 
@@ -660,7 +676,7 @@ export async function sendResidentsImage(
       `A send needs a ${S30_IMAGE_SIZE}-byte image (got ${image.length})`,
       false,
     );
-  const log = options.onStatus ?? (() => {});
+  const log = (line: string) => safeCall(options.onStatus, line);
   const { signal } = options;
   const nowSeconds = () => Math.floor((options.now ?? (() => new Date()))().getTime() / 1000);
   const stamp1 = options.stamp1 ?? nowSeconds();
@@ -674,25 +690,22 @@ export async function sendResidentsImage(
       info.stamp1 === stamp1 &&
       info.stamp2 === transmitted.stamp2
     ) {
-      await stream.write(one(S30.H));
+      await stream.write(one(S30.H), signal);
       await sleep(t.commMs, signal);
       log('The gate already holds this send');
-      options.onProgress?.(100);
+      safeCall(options.onProgress, 100);
       return {
-        value: {
-          outcome: 'resumed' as const,
-          stamp1,
-          stamp2: transmitted.stamp2,
-          firmware: info.firmware,
-        },
-        sentX: true,
+        outcome: 'resumed' as const,
+        stamp1,
+        stamp2: transmitted.stamp2,
+        firmware: info.firmware,
       };
     }
     // After this send's first 'D' the board may report the stamps that attempt wrote in header piece 0.
     if (!wroteD) checkExpectedStamps(info, options.expectedStamps);
     const stamp2 = nowSeconds();
     const firstD = !wroteD;
-    await stream.write(one(S30.D));
+    await stream.write(one(S30.D), signal);
     wroteD = true;
     if (firstD) options.onBodyStart?.();
     const header = image.slice(0, CHUNK);
@@ -710,12 +723,12 @@ export async function sendResidentsImage(
       tail,
     ]) {
       checkAborted(signal);
-      await stream.write(piece);
+      await stream.write(piece, signal);
       sentBytes += piece.length;
-      options.onProgress?.(Math.min(99, Math.round((sentBytes / S30_IMAGE_SIZE) * 100)));
+      safeCall(options.onProgress, Math.min(99, Math.round((sentBytes / S30_IMAGE_SIZE) * 100)));
       await sleep(t.commMs, signal);
     }
-    const started = Date.now();
+    const started = performance.now();
     const phoneStart = S30_NAMES_LEN + S30_GAP_LEN;
     const sections: [string, Uint8Array][] = [
       ['names', image.subarray(S30_HEADER_LEN, S30_NAMES_LEN)],
@@ -726,28 +739,28 @@ export async function sendResidentsImage(
     for (const [name, data] of sections) {
       for (let at = 0; at < data.length; at += CHUNK) {
         checkAborted(signal);
-        const check = await stream.read(CHUNK, 0);
+        const check = await stream.read(CHUNK, 0, signal);
         if (check.includes(S30.E))
           throw new Series30Error(`The gate aborted the send (E) during ${name}`);
-        const sentAt = Date.now();
+        const sentAt = performance.now();
         const slice = data.subarray(at, Math.min(at + CHUNK, data.length));
-        await stream.write(slice);
+        await stream.write(slice, signal);
         sentBytes += slice.length;
-        options.onProgress?.(Math.min(99, Math.round((sentBytes / S30_IMAGE_SIZE) * 100)));
-        await sleep(Math.max(10, t.commMs - (Date.now() - sentAt)), signal);
+        safeCall(options.onProgress, Math.min(99, Math.round((sentBytes / S30_IMAGE_SIZE) * 100)));
+        await sleep(Math.max(10, t.commMs - (performance.now() - sentAt)), signal);
       }
       log(`Sent ${name}`);
     }
     transmitted = { stamp2 };
     const budgetMs = Math.max(
       t.retryTimeoutMs,
-      t.sendWireMs + t.retryTimeoutMs - (Date.now() - started),
+      t.sendWireMs + t.retryTimeoutMs - (performance.now() - started),
     );
-    const deadline = Date.now() + budgetMs;
+    const deadline = performance.now() + budgetMs;
     let reply: Uint8Array = new Uint8Array(0);
-    while (Date.now() <= deadline) {
+    while (performance.now() <= deadline) {
       checkAborted(signal);
-      const part = await stream.read(CHUNK, t.commMs);
+      const part = await stream.read(CHUNK, t.commMs, signal);
       checkAborted(signal);
       if (!part.length) continue;
       reply = concatBytes([reply, part]);
@@ -755,11 +768,8 @@ export async function sendResidentsImage(
         byteAt(reply, 0) === S30.X ||
         (reply.length >= STATUS_FRAME_LEN && byteAt(reply, 16) === STATUS_FRAME_MARK)
       ) {
-        options.onProgress?.(100);
-        return {
-          value: { outcome: 'sent' as const, stamp1, stamp2, firmware: info.firmware },
-          sentX: true,
-        };
+        safeCall(options.onProgress, 100);
+        return { outcome: 'sent' as const, stamp1, stamp2, firmware: info.firmware };
       }
       if (
         byteAt(reply, 0) === S30.E ||
@@ -789,13 +799,30 @@ async function relayCall<T>(
 ): Promise<T> {
   checkAborted(options.signal);
   const t = timingOf(options.timing);
-  const stream = await connect();
+  let stream: ByteStream | null = null;
   try {
+    stream = await connect(options.signal);
     await stream.drain(t.relayPreFlushMs);
     checkAborted(options.signal);
-    return await body(stream, t);
-  } finally {
-    await stream.close().catch(() => {});
+    const value = await body(stream, t);
+    try {
+      await stream.close();
+    } catch {
+      /* best-effort post-relay close */
+    }
+    return value;
+  } catch (err) {
+    // Read the abort state before cleanup: a later cancel must not hide this error.
+    const failure = normalizeAbortError(err, options.signal, abortedError30);
+    if (stream !== null) {
+      try {
+        await stream.close();
+      } catch {
+        /* best-effort cleanup */
+      }
+    }
+    safeCall(options.onStatus, `Error: ${failure.message}`);
+    throw failure;
   }
 }
 
@@ -805,7 +832,7 @@ export async function getRelayCodes(
   options: Series30RelayOptions = {},
 ): Promise<string> {
   return relayCall(connect, options, async (stream, t) => {
-    await stream.write(one(S30.K));
+    await stream.write(one(S30.K), options.signal);
     return unpackRelays(await readExactly(stream, 3, t.relayResponseMs, options.signal));
   });
 }

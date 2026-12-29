@@ -25,11 +25,20 @@ import {
   VERIFY_IGNORE_1812,
 } from './board-1812.ts';
 import type { BoardInfo } from './contracts.ts';
-import type { ByteStream, StreamFactory } from './series30-stream.ts';
 import {
+  DEFAULT_CLEANUP_WRITE_TIMEOUT_MS,
+  ProtocolError,
   checkAborted as assertNotAborted,
   hexByte as hex,
+  normalizeAbortError,
+  runProtocolSession,
+  safeCall,
   sleepAbortable,
+  toError,
+  withTimeout,
+  type ByteStream,
+  type ProtocolErrorCode,
+  type StreamFactory,
 } from './stream-utils.ts';
 
 export {
@@ -109,18 +118,22 @@ export interface Series1812Timing {
   clockTimeoutMs: number;
   resetDelayMs: number;
   disconnectDelayMs: number;
+  cleanupWriteTimeoutMs?: number;
   writePollDelayMs: number;
   blockRetries: number;
   clockRetries: number;
   sessionRetries: number;
 }
 
-export const DEFAULT_SERIES1812_TIMING: Readonly<Series1812Timing> = Object.freeze({
+export const DEFAULT_SERIES1812_TIMING: Readonly<
+  Series1812Timing & { cleanupWriteTimeoutMs: number }
+> = Object.freeze({
   preFlushMs: 250,
   frameTimeoutMs: 2000,
   clockTimeoutMs: 1000,
   resetDelayMs: 50,
   disconnectDelayMs: 50,
+  cleanupWriteTimeoutMs: DEFAULT_CLEANUP_WRITE_TIMEOUT_MS,
   writePollDelayMs: 10,
   blockRetries: 10,
   clockRetries: 4,
@@ -128,14 +141,10 @@ export const DEFAULT_SERIES1812_TIMING: Readonly<Series1812Timing> = Object.free
 });
 
 /** Protocol error; `retryable = false` stops session retries (wrong Master Code, unknown Board ID, abort). */
-export class Series1812Error extends Error {
-  readonly retryable: boolean;
-  readonly code?: string;
-  constructor(message: string, retryable = true, code?: string) {
-    super(message);
+export class Series1812Error extends ProtocolError {
+  constructor(message: string, retryable = true, code?: ProtocolErrorCode, options?: ErrorOptions) {
+    super(message, retryable, code !== undefined ? { ...options, code } : options);
     this.name = 'Series1812Error';
-    this.retryable = retryable;
-    if (code !== undefined) this.code = code;
   }
 }
 
@@ -165,16 +174,22 @@ export interface Series1812SendResult {
 interface ReplyFrame {
   ok: boolean;
   nak: boolean;
-  lengthMismatch: boolean;
   frame: Uint8Array;
 }
 
 const bcd = (value: number): number => ((Math.floor(value / 10) % 10) << 4) | (value % 10);
 const byteAt = (bytes: Uint8Array, index: number): number => bytes[index] ?? 0;
-const abortedError1812 = () => new Series1812Error('Transfer aborted', false);
-const checkAborted = (signal?: AbortSignal): void => assertNotAborted(signal, abortedError1812);
+const abortedError1812 = (signal?: AbortSignal) =>
+  new Series1812Error(
+    'Transfer aborted',
+    false,
+    'ABORTED',
+    signal?.reason !== undefined ? { cause: signal.reason } : undefined,
+  );
+const checkAborted = (signal?: AbortSignal): void =>
+  assertNotAborted(signal, () => abortedError1812(signal));
 const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
-  sleepAbortable(ms, signal, abortedError1812);
+  sleepAbortable(ms, signal, () => abortedError1812(signal));
 
 // Validates a 4-digit decimal Master Code (`^\d{4}$`).
 function parseMasterCode(code: string): number {
@@ -213,6 +228,11 @@ export function encodeFrame1812(
   payload: Uint8Array = new Uint8Array(0),
 ): Uint8Array {
   const totalLen = HEADER_LEN + payload.length;
+  if (totalLen > 0xff) {
+    throw new RangeError(
+      `1812 frame payload too large (${payload.length} bytes; max ${0xff - HEADER_LEN})`,
+    );
+  }
   const frame = new Uint8Array(totalLen);
   frame[0] = seq;
   frame[1] = op;
@@ -268,7 +288,7 @@ async function readExact(
   let got = 0;
   while (got < count) {
     checkAborted(signal);
-    const part = await stream.read(count - got, timeoutMs);
+    const part = await stream.read(count - got, timeoutMs, signal);
     checkAborted(signal);
     if (!part.length) {
       throw new Series1812Error(`Timed out after ${got} of ${count} bytes`);
@@ -289,7 +309,7 @@ async function preFlush(
 ): Promise<void> {
   for (let round = 0; round < 30; round++) {
     checkAborted(signal);
-    const junk = await stream.read(READ_CHUNK, t.preFlushMs);
+    const junk = await stream.read(READ_CHUNK, t.preFlushMs, signal);
     checkAborted(signal);
     if (!junk.length) return;
     log(`Pre-flushed ${junk.length} bytes`);
@@ -306,6 +326,7 @@ class FrameSession {
   readonly timing: Series1812Timing;
   readonly signal?: AbortSignal;
   seqCounter = SEQ_MIN;
+  private closed = false;
 
   constructor(stream: ByteStream, timing: Series1812Timing, signal?: AbortSignal) {
     this.stream = stream;
@@ -316,7 +337,7 @@ class FrameSession {
   async sendFrame(op: number, payload?: Uint8Array): Promise<number> {
     checkAborted(this.signal);
     const wireSeq = this.seqCounter + 1;
-    await this.stream.write(encodeFrame1812(wireSeq, op, payload));
+    await this.stream.write(encodeFrame1812(wireSeq, op, payload), this.signal);
     return wireSeq;
   }
 
@@ -338,14 +359,14 @@ class FrameSession {
 
     if (statusOp === S1812.NAK) {
       this.seqCounter = SEQ_MIN;
-      return { ok: false, nak: true, lengthMismatch: false, frame };
+      return { ok: false, nak: true, frame };
     }
     if (wireLen !== expectedLen) {
       this.seqCounter = SEQ_MIN;
-      return { ok: false, nak: false, lengthMismatch: true, frame };
+      return { ok: false, nak: false, frame };
     }
     this.seqCounter = this.seqCounter >= SEQ_MAX ? SEQ_MIN : this.seqCounter + 1;
-    return { ok: true, nak: false, lengthMismatch: false, frame };
+    return { ok: true, nak: false, frame };
   }
 
   // Sends `[0F, 0F, 0F]` error recovery (`FUN_004a0d00:107740-107810` + `FUN_0041dff0`): resets counter to `1` before
@@ -355,7 +376,7 @@ class FrameSession {
     for (let attempt = 0; attempt < RESYNC_RETRIES; attempt++) {
       checkAborted(this.signal);
       this.seqCounter = SEQ_MIN;
-      await this.stream.write(RESET_FRAME);
+      await this.stream.write(RESET_FRAME, this.signal);
       try {
         const reply = await this.readReply(CHECKSUM_REPLY_LEN);
         if (reply.ok) {
@@ -364,14 +385,14 @@ class FrameSession {
           return;
         }
       } catch (err) {
-        if (this.signal?.aborted || (err instanceof Series1812Error && !err.retryable)) throw err;
+        if (this.signal?.aborted || (err instanceof ProtocolError && !err.retryable)) throw err;
       }
       await this.stream.drain(this.timing.resetDelayMs);
     }
     throw new Series1812Error('Failed to resync with the phone system with Checksum command');
   }
 
-  // Sends a single-command frame and reads a reply of `expectedLen`, retrying on `0x16` NAK (up to `maxAttempts`).
+  // Sends a single-command frame and reads a reply of `expectedLen`, retrying on `0x16` NAK or length mismatch (up to `maxAttempts`).
   async exchange(
     op: number,
     payload: Uint8Array | undefined,
@@ -391,10 +412,9 @@ class FrameSession {
         lastError = new Series1812Error(
           `Command ${hex(op)} length mismatch (expected ${expectedLen}, got ${byteAt(reply.frame, 2)})`,
         );
-        throw lastError;
       } catch (err) {
-        if (this.signal?.aborted || (err instanceof Series1812Error && !err.retryable)) throw err;
-        lastError = err as Error;
+        if (this.signal?.aborted || (err instanceof ProtocolError && !err.retryable)) throw err;
+        lastError = toError(err);
         if (attempt >= maxAttempts) throw lastError;
       }
     }
@@ -422,7 +442,7 @@ class FrameSession {
         await this.sendFrame(S1812.CHECKSUM);
         reply = await this.readReply(CHECKSUM_REPLY_LEN);
       } catch (err) {
-        if (this.signal?.aborted || (err instanceof Series1812Error && !err.retryable)) throw err;
+        if (this.signal?.aborted || (err instanceof ProtocolError && !err.retryable)) throw err;
         timeouts++;
         if (timeouts >= CHECKSUM_TIMEOUT_RETRIES) return false;
         continue;
@@ -502,15 +522,23 @@ class FrameSession {
     return false;
   }
 
-  // Sends `0x0C` disconnect (`FUN_00490680`) and closes the underlying stream.
+  // Sends `0x0C` disconnect (`FUN_00490680`) even if aborted, bounded by cleanupWriteTimeoutMs, and closes the stream once.
   async disconnect(): Promise<void> {
     try {
-      await this.sendFrame(S1812.DISCONNECT);
+      const wireSeq = this.seqCounter + 1;
+      await withTimeout(
+        this.stream.write(encodeFrame1812(wireSeq, S1812.DISCONNECT)),
+        this.timing.cleanupWriteTimeoutMs ?? DEFAULT_CLEANUP_WRITE_TIMEOUT_MS,
+      );
       if (this.timing.disconnectDelayMs > 0) await sleep(this.timing.disconnectDelayMs);
     } catch {
-      /* link already gone */
+      /* link already gone or cleanup write timed out */
+    } finally {
+      if (!this.closed) {
+        this.closed = true;
+        await this.stream.close().catch(() => {});
+      }
     }
-    await this.stream.close().catch(() => {});
   }
 }
 
@@ -520,7 +548,7 @@ async function authenticateSession(
   options: Series1812Options,
 ): Promise<BoardInfo> {
   const expectedCode = parseMasterCode(options.masterCode);
-  const log = options.onStatus ?? (() => {});
+  const log = (line: string) => safeCall(options.onStatus, line);
   const isSerial = options.mode === 'serial';
   const authOp = isSerial ? S1812.SERIAL_AUTH : S1812.NETWORK_AUTH;
   const authBlockLen = isSerial ? S1812_AUTH_BLOCK_SERIAL : S1812_AUTH_BLOCK_NETWORK;
@@ -539,8 +567,8 @@ async function authenticateSession(
         ? new Series1812Error('Handshake received NAK (0x16)')
         : new Series1812Error(`Invalid handshake reply (len=${byteAt(reply.frame, 2)})`);
     } catch (err) {
-      if (frame.signal?.aborted || (err instanceof Series1812Error && !err.retryable)) throw err;
-      lastHandshakeError = err as Error;
+      if (frame.signal?.aborted || (err instanceof ProtocolError && !err.retryable)) throw err;
+      lastHandshakeError = toError(err);
     }
   }
   if (!info) throw lastHandshakeError;
@@ -568,8 +596,8 @@ async function authenticateSession(
       await frame.exchange(S1812.SERIAL_AUTH, undefined, ACK_REPLY_LEN, 2);
       return info;
     } catch (err) {
-      if (frame.signal?.aborted || (err instanceof Series1812Error && !err.retryable)) throw err;
-      lastAuthError = err as Error;
+      if (frame.signal?.aborted || (err instanceof ProtocolError && !err.retryable)) throw err;
+      lastAuthError = toError(err);
     }
   }
   throw lastAuthError;
@@ -577,7 +605,7 @@ async function authenticateSession(
 
 // Runs `FUN_0049ff10` (all 3 transfers): `0x07` Set Clock FIRST (`reply[1] === 0x0B` within `clockTimeoutMs`, up to 4 tries), then `0x21` finalize.
 async function setClockAndFinalize(frame: FrameSession, options: Series1812Options): Promise<void> {
-  const log = options.onStatus ?? (() => {});
+  const log = (line: string) => safeCall(options.onStatus, line);
   const clockBytes = encodeClock1812((options.now ?? (() => new Date()))());
   const op = byteAt(clockBytes, 0);
   const payload = clockBytes.subarray(1);
@@ -585,11 +613,11 @@ async function setClockAndFinalize(frame: FrameSession, options: Series1812Optio
 
   for (let attempt = 1; attempt <= Math.max(1, frame.timing.clockRetries); attempt++) {
     try {
-      const startedAt = Date.now();
+      const startedAt = performance.now();
       await frame.sendFrame(op, payload);
       // `FUN_0049ff10:107418-107426`: wait with the full frame read timeout so a late 0x0B is consumed, then check < 1001 ms.
       const reply = await frame.readReply(CLOCK_REPLY_LEN, frame.timing.frameTimeoutMs);
-      const elapsedMs = Date.now() - startedAt;
+      const elapsedMs = performance.now() - startedAt;
       if (elapsedMs > frame.timing.clockTimeoutMs) {
         lastError = new Series1812Error(
           `Set Clock reply exceeded ${frame.timing.clockTimeoutMs} ms`,
@@ -604,8 +632,8 @@ async function setClockAndFinalize(frame: FrameSession, options: Series1812Optio
       }
       lastError = new Series1812Error(`Unexpected Set Clock reply opcode ${hex(replyOp)}`);
     } catch (err) {
-      if (frame.signal?.aborted || (err instanceof Series1812Error && !err.retryable)) throw err;
-      lastError = err as Error;
+      if (frame.signal?.aborted || (err instanceof ProtocolError && !err.retryable)) throw err;
+      lastError = toError(err);
     }
   }
   throw lastError;
@@ -660,7 +688,7 @@ async function transferBlocks(
     try {
       ok = await transferOne(block);
     } catch (err) {
-      if (frame.signal?.aborted || (err instanceof Series1812Error && !err.retryable)) throw err;
+      if (frame.signal?.aborted || (err instanceof ProtocolError && !err.retryable)) throw err;
     }
 
     if (!ok) {
@@ -676,7 +704,8 @@ async function transferBlocks(
     }
 
     block++;
-    onProgress?.(Math.min(100, Math.round((block / blockCount) * 100)));
+    recoveries = 0;
+    safeCall(onProgress, Math.min(100, Math.round((block / blockCount) * 100)));
 
     if (block % CHECK_INTERVAL_BLOCKS === 0) {
       const expected = baseAddr + block * DATA1812_BLOCK_SIZE;
@@ -705,37 +734,24 @@ async function runSession<T>(
   body: (frame: FrameSession, info: BoardInfo) => Promise<T>,
 ): Promise<T> {
   const t: Series1812Timing = { ...DEFAULT_SERIES1812_TIMING, ...options.timing };
-  const log = options.onStatus ?? (() => {});
+  const log = (line: string) => safeCall(options.onStatus, line);
   checkAborted(options.signal);
   parseMasterCode(options.masterCode);
 
-  let lastError: Error = new Series1812Error('No session attempt was made');
-  for (let attempt = 1; attempt <= Math.max(1, t.sessionRetries); attempt++) {
-    let frame: FrameSession | null = null;
-    try {
-      checkAborted(options.signal);
-      if (attempt > 1) log(`Retrying (attempt ${attempt} of ${t.sessionRetries})`);
-      const stream = await connect();
-      frame = new FrameSession(stream, t, options.signal);
-      await preFlush(stream, t, log, options.signal);
+  return runProtocolSession<FrameSession, T>({
+    sessionRetries: t.sessionRetries,
+    signal: options.signal,
+    onStatus: options.onStatus,
+    makeAbortError: abortedError1812,
+    open: async (signal) => new FrameSession(await connect(signal), t, signal),
+    run: async (frame) => {
+      await preFlush(frame.stream, t, log, options.signal);
       const info = await authenticateSession(frame, options);
-      const result = await body(frame, info);
-      await frame.disconnect();
-      return result;
-    } catch (err) {
-      lastError = err as Error;
-      log(`Error: ${lastError.message}`);
-      if (frame) await frame.disconnect();
-      if (options.signal?.aborted) break;
-      const retryable = !(lastError instanceof Series1812Error) || lastError.retryable;
-      const status =
-        'status' in lastError && typeof lastError.status === 'number'
-          ? lastError.status
-          : undefined;
-      if (!retryable || (status !== undefined && status !== 502)) break;
-    }
-  }
-  throw lastError;
+      return body(frame, info);
+    },
+    closeSuccess: (frame) => frame.disconnect(),
+    closeError: (frame) => frame.disconnect(),
+  });
 }
 
 /** Runs only the `0x17` handshake and `0x09 00 00` -> `0x02`/`0x04` -> `0x0D` + `0x0F` -> `0x02` auth on an already-open stream. */
@@ -748,7 +764,11 @@ export async function handshake1812(
     { ...DEFAULT_SERIES1812_TIMING, ...options.timing },
     options.signal,
   );
-  return authenticateSession(frame, options);
+  try {
+    return await authenticateSession(frame, options);
+  } catch (err) {
+    throw normalizeAbortError(err, options.signal, abortedError1812);
+  }
 }
 
 /** Pulls `data1812.bin` (6,144 B via `0x03`) plus the 21-byte `0x19` Troubleshooting tail at `+0x17D4`, then sets clock and finalizes (`0x21`). */
@@ -756,7 +776,7 @@ export async function pullResidents1812(
   connect: StreamFactory,
   options: Series1812Options,
 ): Promise<Series1812PullResult> {
-  const log = options.onStatus ?? (() => {});
+  const log = (line: string) => safeCall(options.onStatus, line);
   return runSession(connect, options, async (frame, boardInfo) => {
     const data = new Uint8Array(DATA1812_SIZE);
     await transferBlocks(frame, {
@@ -789,7 +809,7 @@ export async function pullTransactions1812(
   connect: StreamFactory,
   options: Series1812Options,
 ): Promise<Series1812PullResult> {
-  const log = options.onStatus ?? (() => {});
+  const log = (line: string) => safeCall(options.onStatus, line);
   return runSession(connect, options, async (frame, boardInfo) => {
     const data = new Uint8Array(S1812_TX_SIZE);
     await transferBlocks(frame, {
@@ -824,7 +844,7 @@ export async function sendResidents1812(
       false,
     );
   }
-  const log = options.onStatus ?? (() => {});
+  const log = (line: string) => safeCall(options.onStatus, line);
   return runSession(connect, options, async (frame, boardInfo) => {
     await transferBlocks(frame, {
       startOp: S1812.SEND_DATA,

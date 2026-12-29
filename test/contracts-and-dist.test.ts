@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   DATA1812_BLOCK_COUNT,
   DATA1812_BLOCK_SIZE,
@@ -232,4 +236,133 @@ test('EMPTY_RESTRICTED_CAPABILITIES is immutable and normalizeGateCapabilities f
   assert.deepEqual(bounds.serialBauds, [9600]);
   assert.equal(normalizeGateCapabilities({ entryCodeDigits: 4 }).entryCodeDigits, 4);
   assert.equal(normalizeGateCapabilities({ entryCodeDigits: 5 }).entryCodeDigits, 5);
+});
+
+test('packed tarball excludes runtime-globals.d.ts, dist/*.d.ts stays isolated, and TS 7 consumer smoke passes in browser and Node profiles', async () => {
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- reads this repo's package.json via import.meta.url
+  const pkgRaw = await fs.readFile(path.join(repoRoot, 'package.json'), 'utf8');
+  const pkg = JSON.parse(pkgRaw) as {
+    name: string;
+    sideEffects?: boolean;
+    exports: Record<string, { import: string; types: string }>;
+  };
+  assert.equal(pkg.sideEffects, false);
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dk-proto-smoke-'));
+  try {
+    // `npm publish --dry-run` exports npm_config_dry_run to prepublishOnly; this pack must still write its tarball.
+    const tarballName = execFileSync(
+      'npm',
+      ['pack', '--silent', '--dry-run=false', '--pack-destination', tmpDir],
+      { cwd: repoRoot, encoding: 'utf8' },
+    ).trim();
+    const tarballPath = path.join(tmpDir, tarballName);
+    const listOut = execFileSync('tar', ['-tzf', tarballPath], { encoding: 'utf8' });
+    const entries = new Set(listOut.trim().split('\n'));
+    assert.equal(
+      entries.has('package/src/runtime-globals.d.ts'),
+      false,
+      'build-only src/runtime-globals.d.ts must not be published in the tarball',
+    );
+    assert.equal(entries.has('package/src/index.ts'), true, 'src/ must be included for sourcemaps');
+
+    const pkgDir = path.join(tmpDir, 'consumer', 'node_modules', '@rouing', 'doorking-protocol');
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- creates isolated mkdtemp directory for unpacked tarball
+    await fs.mkdir(pkgDir, { recursive: true });
+    execFileSync('tar', ['-xzf', tarballPath, '--strip-components=1', '-C', pkgDir]);
+
+    // Ensure no emitted declaration file references runtime-globals.
+    const distDir = path.join(pkgDir, 'dist');
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- lists unpacked dist/ directory in mkdtemp
+    const distFiles = await fs.readdir(distDir);
+    for (const file of distFiles) {
+      if (!file.endsWith('.d.ts')) continue;
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- scans temporary unpacked dist/ directory
+      const content = await fs.readFile(path.join(distDir, file), 'utf8');
+      assert.equal(
+        content.includes('runtime-globals'),
+        false,
+        `dist/${file} must not reference build-only runtime-globals.d.ts`,
+      );
+    }
+
+    const consumerDir = path.join(tmpDir, 'consumer');
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- writes consumer smoke file inside mkdtemp
+    await fs.writeFile(
+      path.join(consumerDir, 'check.ts'),
+      [
+        'import {',
+        '  ProtocolError,',
+        '  Series1812Error,',
+        '  Series30Error,',
+        '  pullResidents1812,',
+        '  pullResidentsImage,',
+        '  type ByteStream,',
+        '  type StreamFactory,',
+        "} from '@rouing/doorking-protocol';",
+        "import type { ByteStream as S30ByteStream } from '@rouing/doorking-protocol/series30';",
+        'const factory: StreamFactory = async (signal?: AbortSignal) => {',
+        '  const stream: ByteStream = {',
+        '    read: async (_n, _ms, _s) => new Uint8Array(0),',
+        '    write: async (_d, _s) => {},',
+        '    drain: async (_ms) => {},',
+        '    close: async () => {},',
+        '  };',
+        '  void signal;',
+        '  return stream;',
+        '};',
+        'const _same: S30ByteStream = null as unknown as ByteStream;',
+        "const _err: ProtocolError = new Series30Error('x', false, 'ABORTED');",
+        "const _err2: ProtocolError = new Series1812Error('y', true);",
+        'void [_same, _err, _err2, pullResidents1812, pullResidentsImage, factory];',
+        '',
+      ].join('\n'),
+    );
+
+    const tscBin = path.join(repoRoot, 'node_modules', '.bin', 'tsc');
+    const typesDir = path.join(repoRoot, 'node_modules', '@types');
+    const profiles = [
+      {
+        name: 'browser',
+        tsconfig: {
+          compilerOptions: {
+            target: 'es2024',
+            module: 'nodenext',
+            moduleResolution: 'nodenext',
+            lib: ['es2024', 'dom'],
+            types: [],
+            strict: true,
+            noEmit: true,
+          },
+          include: ['check.ts'],
+        },
+      },
+      {
+        name: 'node',
+        tsconfig: {
+          compilerOptions: {
+            target: 'es2024',
+            module: 'nodenext',
+            moduleResolution: 'nodenext',
+            lib: ['es2024'],
+            types: ['node'],
+            typeRoots: [typesDir],
+            strict: true,
+            noEmit: true,
+          },
+          include: ['check.ts'],
+        },
+      },
+    ];
+
+    for (const profile of profiles) {
+      const cfgPath = path.join(consumerDir, `tsconfig.${profile.name}.json`);
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- writes smoke tsconfig inside mkdtemp
+      await fs.writeFile(cfgPath, JSON.stringify(profile.tsconfig, null, 2));
+      execFileSync(tscBin, ['-p', cfgPath], { cwd: consumerDir, stdio: 'pipe' });
+    }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
 });

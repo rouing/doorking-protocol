@@ -48,7 +48,10 @@ export function isValidBridgeHost(value: unknown): value is string {
   return typeof value === 'string' && parseBridgeAuthority(value) !== null;
 }
 
-/** Extracts the normalized lowercase bridge host from a strict `wss://<host>/api/bridge/v1` URL, or `null`. */
+/**
+ * Extracts the normalized lowercase bridge host from a strict `wss://<host>/api/bridge/v1` URL, or `null`.
+ * @deprecated Removed in v2.0.0
+ */
 export function extractBridgeHostFromWssUrl(value: unknown): string | null {
   if (typeof value !== 'string' || !value.startsWith('wss://')) return null;
   for (let i = 0; i < value.length; i++) {
@@ -61,12 +64,18 @@ export function extractBridgeHostFromWssUrl(value: unknown): string | null {
   return parseBridgeAuthority(value.slice(6, slashIdx));
 }
 
-/** True when `value` is a strict `wss://<valid-dc1-host>/api/bridge/v1` URL. */
+/**
+ * True when `value` is a strict `wss://<valid-dc1-host>/api/bridge/v1` URL.
+ * @deprecated Removed in v2.0.0
+ */
 export function isValidBridgeWssUrl(value: unknown): value is string {
   return extractBridgeHostFromWssUrl(value) !== null;
 }
 
-/** Extracts a lowercase hostname from a bridge host or HTTP(S)/WS(S) URL (returns `''` for empty/unparseable input). */
+/**
+ * Extracts a lowercase hostname from a bridge host or HTTP(S)/WS(S) URL (returns `''` for empty/unparseable input).
+ * @deprecated Removed in v2.0.0
+ */
 export function hostOf(value: string): string {
   const trimmed = String(value ?? '').trim();
   if (!trimmed) return '';

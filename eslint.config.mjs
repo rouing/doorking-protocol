@@ -66,6 +66,22 @@ export default [
     },
   },
 
+  // 2b. Ban runtime-specific globals in shared browser/Node src/
+  {
+    files: ['src/**/*.ts'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        'window',
+        'document',
+        'localStorage',
+        'navigator',
+        'process',
+        'Buffer',
+      ],
+    },
+  },
+
   // 3. Test tsconfig override
   {
     files: ['test/**/*.ts'],

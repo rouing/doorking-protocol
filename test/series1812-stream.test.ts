@@ -25,6 +25,7 @@ import {
   type Series1812Timing,
 } from '../src/series1812-stream.ts';
 import type { ByteStream } from '../src/series30-stream.ts';
+import { ProtocolError } from '../src/stream-utils.ts';
 
 const FAST: Partial<Series1812Timing> = {
   preFlushMs: 1,
@@ -886,10 +887,10 @@ test('[0F,0F,0F] resync reads 5-byte 0x0F reply, retries on failure, and drains 
 
 test('0x07 Set Clock reads with frameTimeoutMs so a late 0x0B (1100 ms) is consumed, triggers 1 retry, then sends 0x21 (FUN_0049ff10)', async () => {
   let attempts = 0;
-  let fakeNow = 1_700_000_000_000;
+  let fakeNow = 10_000;
   const clockReadTimeouts: number[] = [];
-  const origDateNow = Date.now;
-  Date.now = () => fakeNow;
+  const origPerfNow = performance.now.bind(performance);
+  performance.now = () => fakeNow;
 
   try {
     const board = makeMockBoard({
@@ -923,8 +924,398 @@ test('0x07 Set Clock reads with frameTimeoutMs so a late 0x0B (1100 ms) is consu
     assert.equal(board.commands.filter((c) => c.op === S1812.FINALIZE).length, 1);
     assert.equal(board.disconnected, true);
   } finally {
-    Date.now = origDateNow;
+    performance.now = origPerfNow;
   }
+});
+
+test('H-04 & DM-05: 1812 abort sends 0x0C disconnect, preserves signal.reason as cause, and bounds hanging writes with single close', async () => {
+  const controller = new AbortController();
+  const reason = new Error('operator cancelled');
+  const board = makeMockBoard({
+    masterCode: 1234,
+    onReadBlock: ({ opCount }) => {
+      if (opCount === 4) controller.abort(reason);
+      return 'ok';
+    },
+  });
+
+  await assert.rejects(
+    pullResidents1812(() => Promise.resolve(board.stream), {
+      masterCode: '1234',
+      timing: FAST,
+      signal: controller.signal,
+    }),
+    (err: unknown) =>
+      err instanceof ProtocolError &&
+      err instanceof Series1812Error &&
+      !err.retryable &&
+      err.code === 'ABORTED' &&
+      err.cause === reason,
+  );
+  assert.equal(board.disconnected, true, '0x0C disconnect must be sent even when aborted');
+  assert.equal(board.closed, true);
+
+  // Hanging 0x0C write must time out at cleanupWriteTimeoutMs and still close once.
+  const hangAbort = new AbortController();
+  const hangBoard = makeMockBoard({
+    masterCode: 1234,
+    onReadBlock: ({ opCount }) => {
+      if (opCount === 3) hangAbort.abort();
+      return 'ok';
+    },
+  });
+  let closeCount = 0;
+  const origWrite = hangBoard.stream.write.bind(hangBoard.stream);
+  hangBoard.stream.write = (data) => {
+    if (data.length === 3 && data[1] === S1812.DISCONNECT) {
+      hangBoard.disconnected = true;
+      return new Promise<void>(() => {});
+    }
+    return origWrite(data);
+  };
+  hangBoard.stream.close = () => {
+    closeCount++;
+    return Promise.resolve();
+  };
+  await assert.rejects(
+    pullResidents1812(() => Promise.resolve(hangBoard.stream), {
+      masterCode: '1234',
+      timing: { ...FAST, cleanupWriteTimeoutMs: 15 },
+      signal: hangAbort.signal,
+    }),
+    (err: unknown) => err instanceof Series1812Error && err.code === 'ABORTED',
+  );
+  assert.equal(hangBoard.disconnected, true);
+  assert.equal(closeCount, 1);
+});
+
+test('DH-08 & DM-05: 1812 disconnects before onStatus error callback, survives throwing onStatus, and normalizes non-Error rejections', async () => {
+  const order: string[] = [];
+  const board = makeMockBoard({ masterCode: 9999 });
+  const origClose = board.stream.close.bind(board.stream);
+  const origWrite = board.stream.write.bind(board.stream);
+  board.stream.write = (data) => {
+    if (data.length === 3 && data[1] === S1812.DISCONNECT) order.push('disconnect');
+    return origWrite(data);
+  };
+  board.stream.close = () => {
+    order.push('close');
+    return origClose();
+  };
+  await assert.rejects(
+    pullResidents1812(() => Promise.resolve(board.stream), {
+      masterCode: '1234',
+      timing: FAST,
+      onStatus: (line) => {
+        if (line.startsWith('Error:')) {
+          order.push('onStatusError');
+          throw new Error('ui status crash');
+        }
+      },
+    }),
+    (err: unknown) =>
+      err instanceof Series1812Error && !err.retryable && /master code/i.test(err.message),
+  );
+  assert.deepEqual(order, ['disconnect', 'close', 'onStatusError']);
+
+  // Always-throwing observer must not repeat FINALIZE or retry a completed transfer.
+  let connects = 0;
+  let observerCalls = 0;
+  const okBoard = makeMockBoard({ masterCode: 1234 });
+  await pullResidents1812(
+    () => {
+      connects++;
+      return Promise.resolve(okBoard.stream);
+    },
+    {
+      masterCode: '1234',
+      timing: FAST,
+      onStatus: () => {
+        observerCalls++;
+        throw new Error('always throwing observer');
+      },
+    },
+  );
+  assert.ok(observerCalls > 0);
+  assert.equal(connects, 1, 'always-throwing onStatus must not retry the transfer');
+  assert.equal(
+    okBoard.commands.filter((c) => c.op === S1812.FINALIZE).length,
+    1,
+    'always-throwing onStatus must not repeat FINALIZE',
+  );
+  assert.equal(okBoard.disconnected, true);
+  assert.equal(okBoard.closed, true);
+
+  // Non-Error rejection is normalized to Error without crashing.
+  await assert.rejects(
+    pullResidents1812(
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- tests non-Error rejection normalization
+      () => Promise.reject('raw string failure'),
+      { masterCode: '1234', timing: { ...FAST, sessionRetries: 1 } },
+    ),
+    (err: unknown) => err instanceof Error && err.message === 'raw string failure',
+  );
+});
+
+test('M-22d: encodeFrame1812 rejects payloads exceeding uint8 wire length byte with RangeError', () => {
+  const maxPayload = new Uint8Array(252).fill(0x55);
+  const maxFrame = encodeFrame1812(2, S1812.WRITE_BLOCK, maxPayload);
+  assert.equal(maxFrame.length, 255);
+  assert.equal(maxFrame[2], 0xff);
+  assert.throws(() => encodeFrame1812(2, S1812.WRITE_BLOCK, new Uint8Array(253)), RangeError);
+});
+
+test('M-22f: 1812 resets recovery budget per block rather than across the entire transfer', async () => {
+  const image = makePatternBuffer(DATA1812_SIZE, 71);
+  image[0] = 0xd2;
+  image[1] = 0x04;
+  const failedAddrs = new Set<number>();
+  const board = makeMockBoard({
+    dataImage: image,
+    masterCode: 1234,
+    onReadBlock: ({ phase, addr }) => {
+      if (
+        phase === 'ready' &&
+        (addr === 1 * DATA1812_BLOCK_SIZE || addr === 3 * DATA1812_BLOCK_SIZE) &&
+        !failedAddrs.has(addr)
+      ) {
+        failedAddrs.add(addr);
+        return 'bad_len';
+      }
+      return 'ok';
+    },
+  });
+
+  const result = await pullResidents1812(() => Promise.resolve(board.stream), {
+    masterCode: '1234',
+    timing: { ...FAST, blockRetries: 1, sessionRetries: 1 },
+  });
+  assert.equal(failedAddrs.size, 2);
+  assert.deepEqual(
+    result.data.subarray(0, TROUBLESHOOTING_OFFSET),
+    image.subarray(0, TROUBLESHOOTING_OFFSET),
+  );
+});
+
+test('legacy HTTP status retry parity (v1.x deprecated): 403 and 409 stop retrying; 502 and plain Error retry', async () => {
+  const statusErr = (status: number) => Object.assign(new Error(`http ${status}`), { status });
+  for (const [label, makeErr, expectedConnects] of [
+    ['403', () => statusErr(403), 1],
+    ['409', () => statusErr(409), 1],
+    ['502', () => statusErr(502), 3],
+    ['plain', () => new Error('plain failure'), 3],
+  ] as const) {
+    let connects = 0;
+    await assert.rejects(
+      pullResidents1812(
+        () => {
+          connects++;
+          return Promise.reject(makeErr());
+        },
+        { masterCode: '1234', timing: { ...FAST, sessionRetries: 3 } },
+      ),
+    );
+    assert.equal(connects, expectedConnects, `1812 ${label} should connect ${expectedConnects}x`);
+  }
+});
+
+test('always-throwing onProgress during sendResidents1812 completes in one connect', async () => {
+  const image = makePatternBuffer(DATA1812_SIZE, 88);
+  image[0] = 0xd2;
+  image[1] = 0x04;
+  let connects = 0;
+  let progressCalls = 0;
+  const board = makeMockBoard({ masterCode: 1234 });
+  const result = await sendResidents1812(
+    () => {
+      connects++;
+      return Promise.resolve(board.stream);
+    },
+    image,
+    {
+      masterCode: '1234',
+      timing: FAST,
+      onProgress: () => {
+        progressCalls++;
+        throw new Error('progress UI crash');
+      },
+    },
+  );
+  assert.equal(result.outcome, 'sent');
+  assert.equal(connects, 1);
+  assert.ok(progressCalls > 0);
+  assert.equal(board.commands.filter((c) => c.op === S1812.FINALIZE).length, 1);
+});
+
+test('1812 normalizes raw DOMException-style AbortError from factory and read when signal is aborted', async () => {
+  const factoryAbort = new AbortController();
+  const factoryReason = new Error('factory cancel reason');
+  await assert.rejects(
+    pullResidents1812(
+      () => {
+        factoryAbort.abort(factoryReason);
+        return Promise.reject(new DOMException('aborted in open', 'AbortError'));
+      },
+      { masterCode: '1234', timing: FAST, signal: factoryAbort.signal },
+    ),
+    (err: unknown) =>
+      err instanceof Series1812Error &&
+      err.code === 'ABORTED' &&
+      !err.retryable &&
+      err.cause === factoryReason,
+  );
+
+  const readAbort = new AbortController();
+  const readReason = new Error('read cancel reason');
+  const board = makeMockBoard({ masterCode: 1234 });
+  const origRead = board.stream.read.bind(board.stream);
+  let reads = 0;
+  board.stream.read = (count, timeoutMs, signal) => {
+    reads++;
+    if (reads === 2) {
+      readAbort.abort(readReason);
+      return Promise.reject(new DOMException('aborted in read', 'AbortError'));
+    }
+    return origRead(count, timeoutMs, signal);
+  };
+  await assert.rejects(
+    pullResidents1812(() => Promise.resolve(board.stream), {
+      masterCode: '1234',
+      timing: FAST,
+      signal: readAbort.signal,
+    }),
+    (err: unknown) =>
+      err instanceof Series1812Error &&
+      err.code === 'ABORTED' &&
+      !err.retryable &&
+      err.cause === readReason,
+  );
+  assert.equal(board.disconnected, true);
+});
+
+test('R3-1 & R3-3: 1812 handles Object.create(null) rejection with cleanup and preserves plain-object status retry rules', async () => {
+  const nullProto: unknown = Object.create(null);
+  const board = makeMockBoard({ masterCode: 1234 });
+  const origRead = board.stream.read.bind(board.stream);
+  let reads = 0;
+  let closeCalls = 0;
+  board.stream.read = (count, timeoutMs, signal) => {
+    reads++;
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- tests Object.create(null) rejection cleanup
+    if (reads >= 2) return Promise.reject(nullProto);
+    return origRead(count, timeoutMs, signal);
+  };
+  board.stream.close = () => {
+    closeCalls++;
+    return Promise.resolve();
+  };
+  await assert.rejects(
+    pullResidents1812(() => Promise.resolve(board.stream), {
+      masterCode: '1234',
+      timing: { ...FAST, sessionRetries: 1 },
+    }),
+    (err: unknown) =>
+      err instanceof Error && err.message === 'Non-error rejection' && err.cause === nullProto,
+  );
+  assert.equal(board.disconnected, true);
+  assert.equal(closeCalls, 1);
+
+  for (const [obj, expectedConnects] of [
+    [{ status: 403, message: 'Forbidden' }, 1],
+    [{ status: 409 }, 1],
+    [{ status: 502 }, 3],
+  ] as const) {
+    let connects = 0;
+    await assert.rejects(
+      pullResidents1812(
+        () => {
+          connects++;
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- tests plain-object status normalization
+          return Promise.reject(obj);
+        },
+        { masterCode: '1234', timing: { ...FAST, sessionRetries: 3 } },
+      ),
+      (err: unknown) => err instanceof Error && err.cause === obj,
+    );
+    assert.equal(connects, expectedConnects, `1812 plain object status ${obj.status}`);
+  }
+});
+
+test('R3-4: standalone handshake1812 normalizes raw abort without closing caller stream, and runner overrides retryable ABORTED error', async () => {
+  const hsAbort = new AbortController();
+  const hsReason = new Error('standalone 1812 abort');
+  const board = makeMockBoard({ masterCode: 1234 });
+  let closeCalls = 0;
+  board.stream.read = () => {
+    hsAbort.abort(hsReason);
+    return Promise.reject(new DOMException('raw abort', 'AbortError'));
+  };
+  board.stream.close = () => {
+    closeCalls++;
+    return Promise.resolve();
+  };
+  await assert.rejects(
+    handshake1812(board.stream, { masterCode: '1234', timing: FAST, signal: hsAbort.signal }),
+    (err: unknown) =>
+      err instanceof Series1812Error &&
+      err.code === 'ABORTED' &&
+      !err.retryable &&
+      err.cause === hsReason,
+  );
+  assert.equal(closeCalls, 0, 'standalone handshake1812 must not close caller stream');
+
+  const factoryAbort = new AbortController();
+  const factoryReason = new Error('override stale 1812 aborted');
+  await assert.rejects(
+    pullResidents1812(
+      () => {
+        factoryAbort.abort(factoryReason);
+        return Promise.reject(new ProtocolError('stale', true, { code: 'ABORTED' }));
+      },
+      { masterCode: '1234', timing: FAST, signal: factoryAbort.signal },
+    ),
+    (err: unknown) =>
+      err instanceof Series1812Error &&
+      err.code === 'ABORTED' &&
+      !err.retryable &&
+      err.cause === factoryReason,
+  );
+});
+
+test('R2-5: 1812 late cancel during 0x0C disconnect preserves original error, closes once, and stops retries', async () => {
+  const abort = new AbortController();
+  const board = makeMockBoard({ masterCode: 1234 });
+  let connects = 0;
+  let closes = 0;
+  const origWrite = board.stream.write.bind(board.stream);
+  board.stream.write = (data, signal) => {
+    if (data.length === 3 && data[1] === S1812.DISCONNECT) {
+      abort.abort(new Error('late 1812 cancel'));
+    }
+    return origWrite(data, signal);
+  };
+  board.stream.close = () => {
+    closes++;
+    return Promise.resolve();
+  };
+  // Force a retryable read failure inside the session.
+  board.stream.read = () => Promise.reject(new Error('link dropped'));
+  await assert.rejects(
+    pullResidents1812(
+      () => {
+        connects++;
+        return Promise.resolve(board.stream);
+      },
+      { masterCode: '1234', timing: { ...FAST, sessionRetries: 3 }, signal: abort.signal },
+    ),
+    (err: unknown) =>
+      err instanceof Error &&
+      !(err instanceof Series1812Error && err.code === 'ABORTED') &&
+      err.message === 'link dropped',
+  );
+  assert.equal(board.disconnected, true);
+  assert.equal(closes, 1);
+  assert.equal(connects, 1, 'late cancel must stop further session retries');
 });
 
 test('series1812VerifyIgnore reuses VERIFY_IGNORE_1812 range', () => {

@@ -4,7 +4,7 @@
   <p><em>Shared browser-safe TypeScript byte streams, 1812 geometry constants, and API contracts</em></p>
   <p>
     <a href="https://github.com/rouing/doorking-protocol/actions/workflows/publish.yml"><img src="https://img.shields.io/github/actions/workflow/status/rouing/doorking-protocol/publish.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI Status" /></a>
-    <a href="https://github.com/rouing/doorking-protocol/tags"><img src="https://img.shields.io/badge/version-1.3.0-0078D4?style=flat-square" alt="Version 1.3.0" /></a>
+    <a href="https://github.com/rouing/doorking-protocol/tags"><img src="https://img.shields.io/badge/version-1.4.0-0078D4?style=flat-square" alt="Version 1.4.0" /></a>
     <a href="https://github.com/rouing/doorking-protocol"><img src="https://img.shields.io/github/languages/top/rouing/doorking-protocol?style=flat-square&logo=typescript&logoColor=white&color=3178C6" alt="Top Language: TypeScript" /></a>
     <a href="https://github.com/rouing/doorking-protocol/commits/main"><img src="https://img.shields.io/github/last-commit/rouing/doorking-protocol?style=flat-square&color=2EA44F" alt="Last Commit" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/rouing/doorking-protocol?style=flat-square&color=blue" alt="License: MIT" /></a>
@@ -20,9 +20,9 @@
 
 ## About
 
-`@rouing/doorking-protocol` (v1.3.0) is the shared TypeScript/ESM package consumed by the DoorKing Gate Manager API, web UI, and MCP server. It covers wire stream protocols for Series 30 (`1833`/`1834`/`1835`/`1837`/`1838`), Series 4E (`1803PC`/`1815`/`1817`/`1818`, which shares the Series 30 wire protocol), and DoorKing 1812 (`1971`/`1974`).
+`@rouing/doorking-protocol` (v1.4.0) is the shared TypeScript/ESM package consumed by the DoorKing Gate Manager API, web UI, and MCP server. It covers wire stream protocols for Series 30 (`1833`/`1834`/`1835`/`1837`/`1838`), Series 4E (`1803PC`/`1815`/`1817`/`1818`, which shares the Series 30 wire protocol), and DoorKing 1812 (`1971`/`1974`).
 
-Everything in this package is browser-safe and relies only on `Uint8Array`, `TextDecoder`, `AbortSignal`, and standard timers, with zero Node.js or DOM runtime dependencies. Credentialed and server-transport code stays API-only in [`rouing/doorking-api`](https://github.com/rouing/doorking-api): DKS Cloud SOAP, binary board-image codecs, ESP32 bridge WebSocket framing, and the 1812 HTTP relay are not part of this package.
+Everything in this package is browser-safe and relies only on `Uint8Array`, `TextDecoder`, `AbortSignal`, `performance.now()`, `URL`, and standard timers, with zero Node.js or DOM runtime dependencies. Credentialed and server-transport code stays API-only in [`rouing/doorking-api`](https://github.com/rouing/doorking-api): DKS Cloud SOAP, binary board-image codecs, ESP32 bridge WebSocket framing, and the 1812 HTTP relay are not part of this package.
 
 ## Features
 
@@ -35,7 +35,7 @@ Everything in this package is browser-safe and relies only on `Uint8Array`, `Tex
 
 ## Requirements
 
-- Node.js `>= 24` (or a modern browser/runtime with `Uint8Array`, `TextDecoder`, and `AbortSignal`)
+- Node.js `>= 24` (or a modern browser/runtime with `Uint8Array`, `TextDecoder`, `AbortSignal`, `performance.now()`, and `URL`)
 - ESM consumer (`"type": "module"` or bundler with subpath `exports` support)
 - GitHub Packages access for the `@rouing` scope (classic personal access token with `read:packages`)
 
@@ -67,7 +67,7 @@ All 7 subpath exports from `package.json`:
 | `./series1812`   | `src/series1812-stream.ts` | DoorKing 1812 Access Plus framed protocol (`Series1812Error`, `DEFAULT_SERIES1812_TIMING`, `S1812`, `checksum1812`, `encodeClock1812`, `encodeFrame1812`, `parseHandshake1812`, `handshake1812`, `pullResidents1812`, `pullTransactions1812`, `sendResidents1812`, and `series1812VerifyIgnore`).                                                   |
 | `./board-1812`   | `src/board-1812.ts`        | Numeric and tuple constants for `data1812.bin` (`SERIES1812_IMAGE_SIZE`, `DATA1812_BLOCK_SIZE`, `DATA1812_BLOCK_COUNT`, `TROUBLESHOOTING_OFFSET`, `TROUBLESHOOTING_SIZE`, `VERIFY_IGNORE_1812`) plus `MIN_CARD_NUMBER` / `MAX_CARD_NUMBER`.                                                                                                         |
 | `./bridge-host`  | `src/bridge-host.ts`       | Shared ESP32-P4 Serial Bridge (`DC-1`) validators (`BRIDGE_WS_PATH`, `BRIDGE_URL_HOST_MAX`, `BRIDGE_HOST_MAX_LEN`, `parseBridgeAuthority`, `isValidBridgeHost`, `extractBridgeHostFromWssUrl`, `isValidBridgeWssUrl`, `hostOf`). Exports transitional `isValidBridgeWssUrl` alongside `isValidBridgeHost`.                                          |
-| `./stream-utils` | `src/stream-utils.ts`      | Low-level helpers (`hexByte`, `checkAborted`, `sleepAbortable`, `concatBytes`).                                                                                                                                                                                                                                                                     |
+| `./stream-utils` | `src/stream-utils.ts`      | Shared protocol primitives (`DEFAULT_CLEANUP_WRITE_TIMEOUT_MS`, `ProtocolErrorCode`, `ProtocolError`, `ByteStream`, `StreamFactory`, `ProtocolSessionHooks`, `runProtocolSession`, `toError`, `safeCall`, `normalizeAbortError`, `withTimeout`, `hexByte`, `checkAborted`, `sleepAbortable`, `concatBytes`).                                        |
 | `./contracts`    | `src/contracts.ts`         | Connection-type and system-family lists/guards (`CONN_TYPES`, `isDirectConnType`, `isSoapConnType`, `isClientConnType`, `SYSTEM_FAMILIES`, `isSystemFamily`), capability helpers (`EMPTY_RESTRICTED_CAPABILITIES`, `normalizeGateCapabilities`), and API types (`GateCapabilities`, `GateInfo`, `BoardInfo`, `Job`, `SendDiffItem`, `ApiKeyScope`). |
 
 ## Usage
