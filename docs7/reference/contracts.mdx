@@ -53,7 +53,34 @@ export interface BoardInfo {
 export type BoardModel =
   '1833' | '1834' | '1835' | '1837' | '1838' | '1803PC' | '1815' | '1817' | '1818';
 
-// BoardRevision: one uppercase letter, 'A' through 'Z' ('Z' means Z or higher).
+/** A board revision letter ('Z' stands for "Z or higher"). */
+export type BoardRevision =
+  | 'A'
+  | 'B'
+  | 'C'
+  | 'D'
+  | 'E'
+  | 'F'
+  | 'G'
+  | 'H'
+  | 'I'
+  | 'J'
+  | 'K'
+  | 'L'
+  | 'M'
+  | 'N'
+  | 'O'
+  | 'P'
+  | 'Q'
+  | 'R'
+  | 'S'
+  | 'T'
+  | 'U'
+  | 'V'
+  | 'W'
+  | 'X'
+  | 'Y'
+  | 'Z';
 
 export type MemPlus = 'Y' | 'N';
 export type AreaCodeMode = 10 | 255;
