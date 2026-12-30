@@ -10,7 +10,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/github/license/rouing/doorking-protocol?style=flat-square&color=blue" alt="License: MIT" /></a>
   </p>
   <p>
-    <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D24-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 24" /></a>
+    <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D26-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 26" /></a>
     <img src="https://img.shields.io/badge/Module-ESM-0078D4?style=flat-square" alt="ESM" />
     <img src="https://img.shields.io/badge/Dependencies-Zero%20Runtime%20Deps-2EA44F?style=flat-square" alt="Zero Runtime Deps" />
   </p>
@@ -36,7 +36,7 @@ Everything in this package is browser-safe and relies only on `Uint8Array`, `Tex
 
 ## Requirements
 
-- Node.js `>= 24` (or a modern browser/runtime with `Uint8Array`, `TextDecoder`, `AbortSignal`, `performance.now()`, and `URL`)
+- Node.js `>= 26` (or a modern browser/runtime with `Uint8Array`, `TextDecoder`, `AbortSignal`, `performance.now()`, and `URL`)
 - ESM consumer (`"type": "module"` or bundler with subpath `exports` support)
 - GitHub Packages access for the `@rouing` scope (classic personal access token with `read:packages`)
 
