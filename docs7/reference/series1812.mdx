@@ -1,0 +1,109 @@
+---
+title: 'Subpath ./series1812'
+description: 'API reference for @rouing/doorking-protocol/series1812: opcodes, timing defaults, framing helpers, and 1812 session functions.'
+---
+
+Import path: `@rouing/doorking-protocol/series1812` (`src/series1812-stream.ts`).
+
+Re-exports `DATA1812_BLOCK_COUNT`, `DATA1812_BLOCK_SIZE`, `DATA1812_SIZE`, `TROUBLESHOOTING_OFFSET`, `TROUBLESHOOTING_SIZE`, and `VERIFY_IGNORE_1812` from [`./board-1812`](/reference/board-1812).
+
+## Constants
+
+| Name                       | Value         | Notes                                                |
+| -------------------------- | ------------- | ---------------------------------------------------- |
+| `S1812_TX_BASE_ADDR`       | `0x3300`      | Start address for `RCV_OUT.BIN`                      |
+| `S1812_TX_BLOCKS`          | `102`         | Transaction block count                              |
+| `S1812_TX_SIZE`            | `6528`        | `102 * 64` bytes                                     |
+| `S1812_TX_END_ADDR`        | `0x4c80`      | `0x3300 + 6528`                                      |
+| `S1812_AUTH_BLOCK_SERIAL`  | `0x40` (`64`) | Initial auth block read length for `mode: 'serial'`  |
+| `S1812_AUTH_BLOCK_NETWORK` | `0x48` (`72`) | Initial auth block read length for `mode: 'network'` |
+
+### `S1812` Opcodes
+
+| Key            | Value  | Key           | Value  | Key               | Value  |
+| -------------- | ------ | ------------- | ------ | ----------------- | ------ |
+| `COMMIT_BLOCK` | `0x01` | `QUERY_ADDR`  | `0x08` | `WRITE_BUSY`      | `0x14` |
+| `SERIAL_AUTH`  | `0x02` | `SET_ADDR`    | `0x09` | `WRITE_DONE`      | `0x15` |
+| `RECEIVE_DATA` | `0x03` | `CLOCK_ACK`   | `0x0b` | `NAK`             | `0x16` |
+| `NETWORK_AUTH` | `0x04` | `DISCONNECT`  | `0x0c` | `HANDSHAKE`       | `0x17` |
+| `SEND_DATA`    | `0x05` | `READ_BLOCK`  | `0x0d` | `TROUBLESHOOTING` | `0x19` |
+| `RECEIVE_TX`   | `0x06` | `WRITE_BLOCK` | `0x0e` | `FINALIZE`        | `0x21` |
+| `SET_CLOCK`    | `0x07` | `CHECKSUM`    | `0x0f` |                   |        |
+|                |        | `POLL_WRITE`  | `0x12` |                   |        |
+
+### `DEFAULT_SERIES1812_TIMING`
+
+| Field                   | Default | Notes                                                    |
+| ----------------------- | ------- | -------------------------------------------------------- |
+| `preFlushMs`            | `250`   | Quiet window before `0x17` handshake                     |
+| `frameTimeoutMs`        | `2000`  | Per-frame read timeout                                   |
+| `clockTimeoutMs`        | `1000`  | Max accepted elapsed time for `0x0b` Set Clock reply     |
+| `resetDelayMs`          | `50`    | Drain delay after `[0x0f, 0x0f, 0x0f]` resync            |
+| `disconnectDelayMs`     | `50`    | Delay after `0x0c` disconnect before closing             |
+| `cleanupWriteTimeoutMs` | `2000`  | `DEFAULT_CLEANUP_WRITE_TIMEOUT_MS` bound on `0x0c` write |
+| `writePollDelayMs`      | `10`    | Pause after `0x14` (`WRITE_BUSY`) before polling `0x12`  |
+| `blockRetries`          | `10`    | Max `[0x0f, 0x0f, 0x0f]` recoveries per block            |
+| `clockRetries`          | `4`     | Max `0x07` Set Clock attempts                            |
+| `sessionRetries`        | `3`     | Max full session attempts                                |
+
+## Errors & Types
+
+```ts
+export class Series1812Error extends ProtocolError {
+  constructor(message: string, retryable = true, code?: ProtocolErrorCode, options?: ErrorOptions);
+}
+
+export type Series1812LinkMode = 'serial' | 'network';
+
+export interface Series1812Timing {
+  preFlushMs: number;
+  frameTimeoutMs: number;
+  clockTimeoutMs: number;
+  resetDelayMs: number;
+  disconnectDelayMs: number;
+  cleanupWriteTimeoutMs?: number;
+  writePollDelayMs: number;
+  blockRetries: number;
+  clockRetries: number;
+  sessionRetries: number;
+}
+
+export interface Series1812Options {
+  masterCode: string;
+  mode?: Series1812LinkMode;
+  timing?: Partial<Series1812Timing>;
+  onStatus?: (line: string) => void;
+  onProgress?: (percent: number) => void;
+  now?: () => Date;
+  signal?: AbortSignal;
+}
+
+export interface Series1812PullResult {
+  data: Uint8Array;
+  boardInfo: BoardInfo;
+}
+
+export interface Series1812SendResult {
+  outcome: 'sent';
+  boardInfo: BoardInfo;
+}
+```
+
+## Pure Helpers
+
+| Function                 | Signature                                                       | Behavior                                                                                                  |
+| ------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `checksum1812`           | `(data: Uint8Array) => number`                                  | 16-bit additive byte sum (`& 0xffff`)                                                                     |
+| `encodeClock1812`        | `(date: Date) => Uint8Array`                                    | 8-byte `0x07` Set Clock frame payload (`hour === 0` stays `0x00`; `hour > 12` subtracts 12)               |
+| `encodeFrame1812`        | `(seq: number, op: number, payload?: Uint8Array) => Uint8Array` | Builds `[seq, op, 3 + payload.length, ...payload]`; throws `RangeError` if total length `> 255`           |
+| `parseHandshake1812`     | `(reply: Uint8Array) => BoardInfo`                              | Parses 12-byte `0x17` reply; throws non-retryable `Series1812Error` on invalid ID/fw or non-`'AA'` suffix |
+| `series1812VerifyIgnore` | `() => Record<string, Array<[number, number]>>`                 | Returns `{ 'data1812.bin': [[0x17d4, 0x17e9]] }`                                                          |
+
+## Session Functions
+
+| Function               | Signature                                                                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `handshake1812`        | `(stream: ByteStream, options: Series1812Options) => Promise<BoardInfo>`                                   |
+| `pullResidents1812`    | `(connect: StreamFactory, options: Series1812Options) => Promise<Series1812PullResult>`                    |
+| `pullTransactions1812` | `(connect: StreamFactory, options: Series1812Options) => Promise<Series1812PullResult>`                    |
+| `sendResidents1812`    | `(connect: StreamFactory, image: Uint8Array, options: Series1812Options) => Promise<Series1812SendResult>` |

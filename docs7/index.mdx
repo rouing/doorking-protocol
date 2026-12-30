@@ -1,0 +1,54 @@
+---
+title: 'DoorKing Shared Protocol'
+description: 'Overview of @rouing/doorking-protocol v1.5.0: browser-safe wire streams, 1812 geometry constants, bridge-host validators, and API contracts.'
+---
+
+`@rouing/doorking-protocol` (`v1.5.0`) is the shared TypeScript/ESM package used by the DoorKing Gate Manager API, web UI, and MCP server. It implements the raw byte-stream protocols for DoorKing telephone-entry systems and publishes the shared types and validation helpers that keep clients and servers aligned.
+
+<Note>
+  Every module in `src/` is browser-safe with zero runtime dependencies. Server-only transports and
+  binary board codecs live in [`rouing/doorking-api`](https://github.com/rouing/doorking-api).
+</Note>
+
+## Supported Board Families
+
+| Family           | Models                                    | Wire Protocol                                         | Subpath Export |
+| ---------------- | ----------------------------------------- | ----------------------------------------------------- | -------------- |
+| Series 30        | `1833`, `1834`, `1835`, `1837`, `1838`    | Raw byte stream (`X`/`G`/`I`/`A`/`F`/`B`/`C`/`D`/`K`) | `./series30`   |
+| Series 4E        | `1803PC`, `1815`, `1817`, `1818`          | Same Series 30 wire stream                            | `./series30`   |
+| 1812 Access Plus | System ID `1971` (`KNOWN_SYSTEM_ID_1812`) | Framed 64-byte blocks with 16-bit checksum            | `./series1812` |
+
+## What Is Included
+
+<Columns cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Configure GitHub Packages `.npmrc` and install the ESM package.
+  </Card>
+  <Card title="Architecture" icon="layers" href="/architecture">
+    Understand `ByteStream`, session retries, cleanup ordering, and abort semantics.
+  </Card>
+  <Card title="Series 30 & 4E Sessions" icon="radio" href="/guides/series30-sessions">
+    Handshake, pull/send images, download stamps, and live relay control.
+  </Card>
+  <Card title="Series 1812 Sessions" icon="cpu" href="/guides/series1812-sessions">
+    Framed commands, `0x0F` checksums, block rewinds, and verification ignore ranges.
+  </Card>
+  <Card title="Bridge Host Validation" icon="shield-check" href="/guides/bridge-hosts">
+    Validate ESP32-P4 Serial Bridge authorities matching firmware `url_host.c`.
+  </Card>
+  <Card title="Capabilities & Contracts" icon="file-json" href="/guides/capabilities-and-contracts">
+    Connection types, `normalizeGateCapabilities`, job error codes, and send blockers.
+  </Card>
+</Columns>
+
+## Package Design Boundaries
+
+- **Included:** Series 30/4E and 1812 byte-stream protocols, `data1812.bin` numeric/tuple constants, cross-family card bounds (`0..65405`), ESP32-P4 bridge authority validators, cooperative `AbortSignal` session helpers, and shared REST API contract types.
+- **Excluded:** DKS Cloud SOAP calls, binary board-image codecs (`names.bin`, `phone.bin`, `cards.bin`, `data1812.bin`), ESP32-P4 bridge WebSocket framing, and the 1812 HTTP relay. Those remain server-side in `rouing/doorking-api`.
+- **Tree-shakeable:** `package.json` sets `"sideEffects": false` and exposes 7 subpath exports so browser bundles can import constants or contract types without stream protocol code.
+
+## Next Steps
+
+- Install the package via [Installation](/installation).
+- Browse all 7 exported modules in the [API Reference](/reference/root-index).
+- Explore the wider platform at [DoorKing Platform Docs](https://doorking-docs.docs7.io).

@@ -1,0 +1,174 @@
+---
+title: 'Series 30 & 4E Sessions'
+description: 'Run Series 30 and Series 4E raw byte-stream handshakes, pull/send 131,072-byte images, verify download stamps, and control live relays.'
+---
+
+<Visibility for="agents">
+
+Series 30 & 4E wire invariants (`src/series30-stream.ts`):
+
+- Series 4E (`1803PC`, `1815`, `1817`, `1818`) shares the Series 30 wire codec; pass the family's `firmwareRange` (default `[0x1f, 0x32]`).
+- `sendResidentsImage` checks `options.expectedStamps` before the first `D` write and throws non-retryable `Series30Error` with `code: 'BOARD_CHANGED_OUT_OF_BAND'` on stamp mismatch. The check is skipped when `expectedStamps` is absent (`null`/`undefined`), board info is missing (`!info.hasBoardInfo`), or board stamps are blank (`0/0` or `0xffffffff/0xffffffff`).
+- On post-send verification, always exclude `series30VerifyIgnore(firmware)` ranges (`names.bin` `[0x15, 0x1D)`, plus `[0xC00, 0xF80)` when `firmware !== 0x32`).
+- `S30.Y` and `S30.Z` are deprecated and scheduled for removal in v2.0.0.
+- `getRelayCodes` and `setRelayCodes` do not perform a master-code handshake; they connect, drain for `relayPreFlushMs` (250 ms), and send `K` or `M`/`P`/`R`/`T`.
+
+</Visibility>
+
+`@rouing/doorking-protocol/series30` provides the shared raw byte-stream codec for two board families:
+
+- **Series 30:** `1833`, `1834`, `1835`, `1837`, `1838` (`1836` is omitted from `BoardModel`). Supported transports: `dks_cellular`, `dks_data_ip`, `dks_voip`, `im_server_modem`, `network_tcp`, `rs232`, `serial_bridge`, and `local_serial`.
+- **Series 4E:** `1803PC`, `1815`, `1817`, `1818`. Supported transports: `im_server_modem`, `rs232`, and `local_serial` only.
+
+## Session Handshake Sequence
+
+Every data session (`pullResidentsImage`, `pullTransactionsImage`, `sendResidentsImage`) runs this sequence per retry attempt:
+
+<Steps>
+  <Step title="Pre-flush">
+    Reads and discards stale bytes until the link stays quiet for `preFlushMs` (default `1000` ms,
+    up to 30 rounds).
+  </Step>
+  <Step title="Wake & board info ('X' / 'G')">
+    Sends `'X'` (`0x58`) until the last reply byte is `'X'`, then sends `'G'` (`0x47`) and reads 9
+    bytes (`board[0]` protocol level, `stamp1` LE at `1..4`, `stamp2` LE at `5..8`). Non-9-byte
+    replies become the `0x3b` no-board-info marker.
+  </Step>
+  <Step title="Master code ('I', protocol 0x50–0x59)">
+    If `protoLevel` is between `0x50` and `0x59`, sends `'I'` (`0x49`) plus 4 binary digit bytes and
+    waits for `'X'`. Pre-`0x50` boards echo the 4 master code bytes in the `'A'` reply instead.
+  </Step>
+  <Step title="Config read & validation ('X' / 'A')">
+    Reads 12 configuration bytes, verifies the master code echo (`'AAAA'` on `0x50+`), checks
+    `config[11]` against `firmwareRange` (default `[0x1f, 0x32]`), and checks directory capacity
+    `(memEnd - 0xf80) / 20` against `expectedCapacity` if provided.
+  </Step>
+  <Step title="Clock sync ('F')">
+    Sends `'F'` (`0x46`) plus 6 BCD clock bytes from `encodeClock(now())` and waits for `'X'`.
+  </Step>
+</Steps>
+
+## Pulling Residents and Transactions
+
+```ts
+import {
+  pullResidentsImage,
+  pullTransactionsImage,
+  type StreamFactory,
+} from '@rouing/doorking-protocol/series30';
+
+export async function pullBoth(connect: StreamFactory, masterCode: string) {
+  // Returns a 131,072-byte Uint8Array (names 64,000 + 0xFF gap 4,992 + phone 30,080 + cards 32,000).
+  const image = await pullResidentsImage(connect, {
+    masterCode,
+    onProgress: (percent) => console.log(`image: ${percent}%`),
+  });
+
+  // Returns a 100,006-byte Uint8Array (10,000 x 10-byte ring + 6-byte trailer).
+  const transactions = await pullTransactionsImage(connect, {
+    masterCode,
+    onStatus: (line) => console.log(line),
+  });
+
+  return { image, transactions };
+}
+```
+
+`runSession` masks the first 4 bytes of the `'A'` config reply (`** ** ** ** ...`) before logging to `onStatus`, so the master code echo is not leaked into status logs.
+
+## Sending Residents With Stamp Safety
+
+Pass the `stamp1` and `stamp2` captured during the last pull as `expectedStamps`. If another PC programmed the board in the meantime, `sendResidentsImage` throws a non-retryable `Series30Error` with `code: 'BOARD_CHANGED_OUT_OF_BAND'` before writing `'D'`.
+
+In `src/series30-stream.ts`, `checkExpectedStamps` skips the out-of-band stamp check in three cases:
+
+- `expectedStamps` is absent (`null` or `undefined`),
+- board info is missing (`!info.hasBoardInfo`, such as a non-9-byte `'G'` reply), or
+- board stamps are blank (`0/0` or `0xffffffff/0xffffffff`).
+
+```ts
+import {
+  sendResidentsImage,
+  series30VerifyIgnore,
+  Series30Error,
+  type StreamFactory,
+} from '@rouing/doorking-protocol/series30';
+
+export async function safeSend(
+  connect: StreamFactory,
+  image: Uint8Array,
+  masterCode: string,
+  expectedStamps: { stamp1: number; stamp2: number },
+) {
+  try {
+    const result = await sendResidentsImage(connect, image, {
+      masterCode,
+      expectedStamps,
+      onBodyStart: () => {
+        // Fired once right after writing the first 'D' command byte.
+      },
+    });
+    // Exclude wire-overwritten ranges during check-pull verification.
+    const ignoreRanges = series30VerifyIgnore(result.firmware);
+    return { result, ignoreRanges };
+  } catch (err) {
+    if (err instanceof Series30Error && err.code === 'BOARD_CHANGED_OUT_OF_BAND') {
+      // Prompt operator to pull first or explicitly confirm overwrite.
+    }
+    throw err;
+  }
+}
+```
+
+If a retry happens after a complete transmission whose stamps (`stamp1` + `stamp2`) already appear on the board, `sendResidentsImage` sends `'H'` (`0x48`) instead of re-sending the image and returns `{ outcome: 'resumed', stamp1, stamp2, firmware }`.
+
+## Post-Send Verification Ignore Ranges
+
+`series30VerifyIgnore(firmware)` returns the exact byte ranges in `names.bin` that `sendResidentsImage` overwrites on the wire:
+
+- `[0x15, 0x1d)`: download stamps 1 and 2 (`stamp1` and `stamp2`, 4 bytes LE each).
+- `[0xc00, 0xf80)`: filled with `0xff` when `firmware !== 0x32` (preserved from the image when `firmware === 0x32`).
+
+## Live Relay Control
+
+<Warning>
+  This raw protocol layer has no auto-release timer: the caller owns release timing, and leaving a
+  relay set to `'1'` holds it open until explicitly released with `'0'`. Unknown `'2'` entries are
+  sent as off (`'0'`). No Series 4E live relay path is verified (Series 4E has `liveRelaysOn: () =>
+  false` and `localRelays: false`).
+</Warning>
+
+Relay calls connect, drain for `relayPreFlushMs` (250 ms), and skip the master-code handshake:
+
+```ts
+import {
+  getRelayCodes,
+  setRelayCodes,
+  type StreamFactory,
+} from '@rouing/doorking-protocol/series30';
+
+export async function setRelay0(connect: StreamFactory, state: '0' | '1') {
+  // 19-character string of '0' (off) or '1' (on) for relays 0..18.
+  const current = await getRelayCodes(connect);
+  const desired = state + current.slice(1);
+  // Command letter is 'M' (neither bank changed), 'R' (3-10), 'P' (11-18), or 'T' (both).
+  // Unknown '2' entries are sent as '0'.
+  return setRelayCodes(connect, current, desired, {
+    onDispatched: () => {
+      // Fired immediately before the command letter is written.
+    },
+  });
+}
+
+// Hold relay 0 open, then release it explicitly:
+// await setRelay0(connect, '1');
+// await setRelay0(connect, '0');
+```
+
+Aborting after `onDispatched` fires cannot undo the already-transmitted relay command and may still reject, because `checkAborted(options.signal)` runs again after reading the reply. The packed bytes finish writing only if `ByteStream.write()` itself does not reject on abort. Callers facing an uncertain outcome must re-read relay state with `getRelayCodes` rather than retrying blindly.
+
+## Error Handling & Cleanup
+
+On failure or abort, `abortStream` writes `'E'` (`0x45`) with a bounded `cleanupWriteTimeoutMs` (`2_000` ms default), pauses `abortDelayMs` (`500` ms), and closes the stream before invoking `onStatus`. Wrong master codes, unsupported firmware bytes, mismatched `expectedCapacity`, `BOARD_CHANGED_OUT_OF_BAND`, and `ABORTED` all set `retryable = false`.
+
+See the full export list in [`./series30`](/reference/series30).

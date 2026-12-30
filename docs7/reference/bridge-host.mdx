@@ -1,0 +1,34 @@
+---
+title: 'Subpath ./bridge-host'
+description: 'API reference for @rouing/doorking-protocol/bridge-host: ESP32-P4 Serial Bridge authority constants, validators, and deprecated URL helpers.'
+---
+
+Import path: `@rouing/doorking-protocol/bridge-host` (`src/bridge-host.ts`).
+
+Matches ESP32-P4 firmware `components/dks_core/src/url_host.c` (`DKS_URL_HOST_MAX = 128`). See [Bridge Host Validation](/guides/bridge-hosts) for rule rationale and migration guidance.
+
+## Constants
+
+| Constant              | Value              | Description                                                                                                |
+| --------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `BRIDGE_WS_PATH`      | `'/api/bridge/v1'` | WebSocket endpoint path appended by firmware                                                               |
+| `BRIDGE_URL_HOST_MAX` | `128`              | Maximum firmware host buffer size (bare host must be strictly `< 128` bytes before stripping trailing `.`) |
+| `BRIDGE_HOST_MAX_LEN` | `131`              | Maximum total authority length including optional `:443`                                                   |
+
+## Active Functions
+
+### `parseBridgeAuthority(authority: string): string | null`
+
+Validates and normalizes a bare bridge host (`host` or `host:443`). Returns the lowercase hostname with any single trailing FQDN dot and optional `:443` stripped, or `null` if invalid.
+
+### `isValidBridgeHost(value: unknown): value is string`
+
+Type-guard returning `true` when `typeof value === 'string'` and `parseBridgeAuthority(value) !== null`.
+
+## Deprecated Functions (Removed in v2.0.0)
+
+| Function                      | Signature                             | Replacement            |
+| ----------------------------- | ------------------------------------- | ---------------------- |
+| `extractBridgeHostFromWssUrl` | `(value: unknown) => string \| null`  | `parseBridgeAuthority` |
+| `isValidBridgeWssUrl`         | `(value: unknown) => value is string` | `isValidBridgeHost`    |
+| `hostOf`                      | `(value: string) => string`           | `parseBridgeAuthority` |

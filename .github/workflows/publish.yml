@@ -30,6 +30,8 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
+      - name: Validate Docs7 site and context7.json
+        run: node scripts/validate-docs7.mjs
       - run: npm run build
       - run: npm test
       - name: Verify clean-tree pack exports
@@ -42,6 +44,13 @@ jobs:
             // npm 11 prints an array; npm 12 prints an object keyed by package name.
             const [{ files }] = Object.values(JSON.parse(process.argv[1]));
             const packed = new Set(files.map((f) => f.path));
+            const forbidden = [...packed].filter(
+              (p) => p.startsWith("docs7/") || p.startsWith("context7.json") || p.startsWith("scripts/"),
+            );
+            if (forbidden.length) {
+              console.error("Forbidden files in tarball: " + forbidden.join(", "));
+              process.exit(1);
+            }
             const { exports } = JSON.parse(fs.readFileSync("package.json", "utf8"));
             const missing = Object.values(exports)
               .flatMap((t) => [t.import, t.types])

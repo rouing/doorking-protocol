@@ -1,0 +1,146 @@
+{
+  "$schema": "https://context7.com/schema/docs7.json",
+  "theme": "mint",
+  "name": "DoorKing Shared Protocol",
+  "description": "Browser-safe TypeScript wire stream protocols, 1812 geometry constants, bridge-host validators, and API contract types for DoorKing Gate Manager.",
+  "colors": {
+    "primary": "#00639b",
+    "light": "#96ccff",
+    "dark": "#004a76"
+  },
+  "logo": {
+    "light": "/images/logo-light.svg",
+    "dark": "/images/logo-dark.svg"
+  },
+  "favicon": "/images/favicon.svg",
+  "icons": {
+    "library": "lucide"
+  },
+  "appearance": {
+    "default": "system"
+  },
+  "styling": {
+    "eyebrows": "breadcrumbs",
+    "codeblocks": {
+      "theme": {
+        "light": "github-light-default",
+        "dark": "github-dark-default"
+      }
+    }
+  },
+  "filterSidebar": true,
+  "feedback": {
+    "thumbsRating": true
+  },
+  "seo": {
+    "indexing": "navigable",
+    "trailingSlash": false,
+    "organization": {
+      "name": "DoorKing Gate Manager",
+      "url": "https://doorking-docs.docs7.io",
+      "sameAs": [
+        "https://github.com/rouing/doorking-docs",
+        "https://github.com/rouing/doorking-protocol"
+      ]
+    }
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "Platform Docs",
+        "href": "https://doorking-docs.docs7.io"
+      },
+      {
+        "label": "GitHub",
+        "href": "https://github.com/rouing/doorking-protocol",
+        "type": "github"
+      }
+    ]
+  },
+  "agentSetup": [
+    {
+      "title": "Copy agent prompt",
+      "description": "Start an AI agent with this site's llms.txt index.",
+      "copy": "Read https://doorking-protocol.docs7.io/llms.txt before working with DoorKing Shared Protocol."
+    },
+    {
+      "title": "View llms.txt",
+      "description": "Machine-readable page index for AI coding agents.",
+      "href": "/llms.txt"
+    },
+    {
+      "title": "View full Markdown",
+      "description": "Complete site content combined in one Markdown document.",
+      "href": "/llms-full.txt"
+    }
+  ],
+  "footer": {
+    "socials": {
+      "github": "https://github.com/rouing/doorking-protocol"
+    },
+    "links": [
+      {
+        "header": "Documentation",
+        "items": [
+          {
+            "label": "Platform Portal",
+            "href": "https://doorking-docs.docs7.io"
+          },
+          {
+            "label": "API Reference",
+            "href": "https://doorking-api.docs7.io"
+          },
+          {
+            "label": "MCP Server",
+            "href": "https://doorking-mcp.docs7.io"
+          },
+          {
+            "label": "Shared Protocol",
+            "href": "https://doorking-protocol.docs7.io"
+          }
+        ]
+      }
+    ]
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Guides",
+        "icon": "book-open",
+        "groups": [
+          {
+            "group": "Getting Started",
+            "pages": ["index", "installation", "architecture"]
+          },
+          {
+            "group": "Usage Guides",
+            "pages": [
+              "guides/series30-sessions",
+              "guides/series1812-sessions",
+              "guides/bridge-hosts",
+              "guides/capabilities-and-contracts"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "icon": "code",
+        "groups": [
+          {
+            "group": "Subpath Exports",
+            "pages": [
+              "reference/root-index",
+              "reference/series30",
+              "reference/series1812",
+              "reference/board-1812",
+              "reference/bridge-host",
+              "reference/stream-utils",
+              "reference/contracts"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

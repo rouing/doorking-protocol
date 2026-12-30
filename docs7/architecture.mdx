@@ -1,0 +1,92 @@
+---
+title: 'Architecture'
+description: 'Browser-safe transport model, ByteStream contract, runProtocolSession retry lifecycle, abort handling, and guaranteed cleanup ordering.'
+---
+
+<Visibility for="agents">
+
+Key architectural invariants in `rouing/doorking-protocol`:
+
+- `src/**/*.ts` bans `window`, `document`, `localStorage`, `navigator`, `process`, and `Buffer` via ESLint `no-restricted-globals`.
+- `tsconfig.json` compiles `src/` with `"lib": ["es2022"]` and `"types": []`; runtime globals declared in `src/runtime-globals.d.ts` are excluded from the published tarball (`!src/runtime-globals.d.ts`).
+- `runProtocolSession` guarantees `closeError` completes before `onStatus` receives `Error: <message>`.
+- Non-retryable `ProtocolError` (`retryable: false`) and aborted `AbortSignal`s stop retries immediately.
+- Legacy HTTP `status` sniffing in `stream-utils.ts` (retrying only `status === 502`) is deprecated and scheduled for removal in v2.0.0.
+
+</Visibility>
+
+`@rouing/doorking-protocol` decouples DoorKing wire protocols from any specific transport. Callers supply a `StreamFactory` that returns a fresh `ByteStream` for each session attempt — whether backed by a TCP socket, RS-232 serial port, ESP32-P4 Serial Bridge WebSocket, browser Web Serial port, or an in-memory test double.
+
+## Module & Session Flow
+
+```mermaid
+flowchart LR
+  Caller["Caller (API / Web UI / Test)"] --> SF["StreamFactory(signal?)"]
+  SF --> BS["ByteStream"]
+  Caller --> Session["runProtocolSession"]
+  Session --> Open["open(signal)"]
+  Open --> Run["run(session): preFlush -> handshake -> transfer"]
+  Run -->|success| CloseOk["closeSuccess(session)"]
+  Run -->|error| Norm["normalizeAbortError"]
+  Norm --> CloseErr["closeError(session) (bounded timeout)"]
+  CloseErr --> Status["safeCall(onStatus, 'Error: ...')"]
+  Status -->|retryable & not aborted| Open
+  Status -->|non-retryable or aborted| Throw["throw lastError"]
+```
+
+## The `ByteStream` Interface
+
+A transport adapter implements four async methods from [`@rouing/doorking-protocol/stream-utils`](/reference/stream-utils):
+
+```ts
+import type { ByteStream, StreamFactory } from '@rouing/doorking-protocol/stream-utils';
+
+const connect: StreamFactory = async (signal) => {
+  const stream: ByteStream = {
+    async read(maxBytes, timeoutMs, readSignal) {
+      // Resolve with 1..maxBytes bytes as soon as available,
+      // or an empty Uint8Array after timeoutMs (0 = buffered only).
+      return new Uint8Array(0);
+    },
+    async write(data, writeSignal) {
+      // Write all bytes in data to the underlying link.
+    },
+    async drain(durationMs) {
+      // Wait durationMs, then discard any bytes received so far.
+    },
+    async close() {
+      // Release the underlying socket or port handle.
+    },
+  };
+  return stream;
+};
+```
+
+Each attempt in `runProtocolSession` opens a fresh link through `StreamFactory`, matching how DoorKing's desktop software (`DoorKing32.exe` / `DKS1812.exe`) connects per retry.
+
+## Retry, Abort, and Cleanup Guarantees
+
+1. **Abort captured before cleanup:** When `run()` throws, `normalizeAbortError` inspects `signal?.aborted` immediately before running `closeError`. A cancellation arriving during teardown cannot overwrite the original transport error.
+2. **Cleanup before status observer:** `closeError` always finishes (errors swallowed) before `safeCall(onStatus, 'Error: ...')` fires. Callers inspecting logs or opening the next link never race against an unclosed stream.
+3. **Bounded teardown writes:** Both `abortStream` (Series 30 `'E'`) and `FrameSession.disconnect` (1812 `0x0C`) wrap their best-effort cleanup write in `withTimeout(..., cleanupWriteTimeoutMs)` defaulting to `DEFAULT_CLEANUP_WRITE_TIMEOUT_MS` (`2_000` ms) and ignore the caller's aborted `signal`.
+4. **Isolated observers:** `safeCall` swallows errors thrown by `onStatus` and `onProgress` so UI or logging bugs cannot skip cleanup, mask real errors, or trigger retries.
+5. **Non-`Error` normalization:** `toError` converts arbitrary rejections into `Error` instances while preserving `cause` and numeric `status`.
+
+## Retry Decision Matrix
+
+| Condition                                                               | Retries?   | Behavior                                                                   |
+| ----------------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------- |
+| `signal.aborted === true`                                               | No         | Throws family `ABORTED` error immediately after cleanup                    |
+| `err instanceof ProtocolError && !err.retryable`                        | No         | Throws immediately (wrong master code, incompatible board, stamp conflict) |
+| `'status' in err && typeof err.status === 'number'` (deprecated v2.0.0) | Only `502` | Retries HTTP `502` only; stops on other numeric statuses                   |
+| Any other error                                                         | Yes        | Retries up to `Math.max(1, sessionRetries)` attempts                       |
+
+## Zero-Global Runtime Enforcement
+
+`eslint.config.mjs` bans `window`, `document`, `localStorage`, `navigator`, `process`, and `Buffer` across `src/**/*.ts`. Combined with `tsconfig.json` (`"lib": ["es2022"]`, `"types": []`), this guarantees the compiled `dist/` JavaScript runs unmodified in Node.js 26+ and modern browsers.
+
+## Related Pages
+
+- Use Series 30 and Series 4E streams in [Series 30 Sessions](/guides/series30-sessions).
+- Use framed 1812 streams in [Series 1812 Sessions](/guides/series1812-sessions).
+- Inspect every helper signature in [`./stream-utils`](/reference/stream-utils).

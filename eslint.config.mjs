@@ -100,6 +100,14 @@ export default [
     files: ['**/*.{js,mjs,cjs}'],
   },
 
+  // 4b. CLI validator reads dynamic repo/docs paths passed via --docs-dir/--repo-root after containment checks
+  {
+    files: ['scripts/validate-docs7.mjs'],
+    rules: {
+      'security/detect-non-literal-fs-filename': 'off',
+    },
+  },
+
   // 5. Prettier compatibility (must be last)
   eslintConfigPrettier,
 ];

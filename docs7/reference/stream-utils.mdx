@@ -1,0 +1,64 @@
+---
+title: 'Subpath ./stream-utils'
+description: 'API reference for @rouing/doorking-protocol/stream-utils: ByteStream, ProtocolError, runProtocolSession, timeouts, and byte helpers.'
+---
+
+Import path: `@rouing/doorking-protocol/stream-utils` (`src/stream-utils.ts`).
+
+Shared platform-agnostic primitives used by both `./series30` and `./series1812`.
+
+## Constant
+
+| Name                               | Value  | Description                                                          |
+| ---------------------------------- | ------ | -------------------------------------------------------------------- |
+| `DEFAULT_CLEANUP_WRITE_TIMEOUT_MS` | `2000` | Default bound for best-effort abort/disconnect writes during cleanup |
+
+## Types & Classes
+
+```ts
+export type ProtocolErrorCode = 'ABORTED' | 'BOARD_CHANGED_OUT_OF_BAND' | (string & {});
+
+export class ProtocolError extends Error {
+  readonly retryable: boolean;
+  readonly code?: ProtocolErrorCode;
+  constructor(
+    message: string,
+    retryable: boolean,
+    options?: ErrorOptions & { code?: ProtocolErrorCode },
+  );
+}
+
+export interface ByteStream {
+  read(maxBytes: number, timeoutMs: number, signal?: AbortSignal): Promise<Uint8Array>;
+  write(data: Uint8Array, signal?: AbortSignal): Promise<void>;
+  drain(durationMs: number): Promise<void>;
+  close(): Promise<void>;
+}
+
+export type StreamFactory = (signal?: AbortSignal) => Promise<ByteStream>;
+
+export interface ProtocolSessionHooks<TSession, TResult> {
+  sessionRetries: number;
+  signal?: AbortSignal;
+  onStatus?: (line: string) => void;
+  open: (signal?: AbortSignal) => Promise<TSession>;
+  run: (session: TSession) => Promise<TResult>;
+  closeSuccess: (session: TSession) => Promise<void>;
+  closeError: (session: TSession) => Promise<void>;
+  makeAbortError: (signal?: AbortSignal) => Error;
+}
+```
+
+## Functions
+
+| Function              | Signature                                                                                                    | Behavior                                                                                                                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runProtocolSession`  | `<TSession, TResult>(hooks: ProtocolSessionHooks<TSession, TResult>) => Promise<TResult>`                    | Runs up to `Math.max(1, sessionRetries)` attempts with cleanup-before-`onStatus` and abort/retryability checks; errors with a numeric HTTP `status` are retried only when it is `502` (deprecated) |
+| `toError`             | `(err: unknown) => Error`                                                                                    | Normalizes any thrown value to `Error`, preserving `cause` and numeric `status`                                                                                                                    |
+| `safeCall`            | `<T>(observer: ((value: T) => void) \| undefined, value: T) => void`                                         | Calls an optional observer and swallows thrown errors                                                                                                                                              |
+| `normalizeAbortError` | `(err: unknown, signal: AbortSignal \| undefined, makeAbortError: (signal?: AbortSignal) => Error) => Error` | Returns `makeAbortError(signal)` when `signal?.aborted`, otherwise `toError(err)`                                                                                                                  |
+| `withTimeout`         | `<T>(promise: Promise<T>, timeoutMs: number) => Promise<T>`                                                  | Races `promise` against a timeout (`Math.max(0, timeoutMs)`) and always clears the timer                                                                                                           |
+| `hexByte`             | `(byte: number) => string`                                                                                   | Formats a byte as `0xNN` (lowercase zero-padded hex)                                                                                                                                               |
+| `checkAborted`        | `(signal: AbortSignal \| undefined, makeError: () => Error) => void`                                         | Throws `makeError()` if `signal?.aborted`                                                                                                                                                          |
+| `sleepAbortable`      | `(ms: number, signal: AbortSignal \| undefined, makeError: () => Error) => Promise<void>`                    | ES2023-safe abortable `setTimeout` rejecting with `makeError()` on abort                                                                                                                           |
+| `concatBytes`         | `(parts: readonly Uint8Array[]) => Uint8Array`                                                               | Concatenates byte chunks into one contiguous `Uint8Array`                                                                                                                                          |

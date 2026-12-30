@@ -1,0 +1,81 @@
+---
+title: 'Installation'
+description: 'Install @rouing/doorking-protocol from GitHub Packages and configure ESM subpath imports in Node.js 26+ or browser bundlers.'
+---
+
+`@rouing/doorking-protocol` is published to GitHub Packages under the `@rouing` scope as a pure ESM package (`"type": "module"`, `"sideEffects": false`).
+
+## Requirements
+
+- **Node.js:** `>= 26` for server/tooling usage.
+- **Browser / edge runtimes:** Standard `Uint8Array`, `TextDecoder`, `AbortSignal`, `performance.now()`, `URL`, and `setTimeout` / `clearTimeout`.
+- **Module system:** ESM (`"type": "module"`) or a bundler supporting `package.json` subpath `exports`.
+- **Registry access:** A GitHub personal access token (classic) with `read:packages` scope.
+
+## Configure GitHub Packages
+
+Point the `@rouing` scope at `https://npm.pkg.github.com`. Keep your token in `~/.npmrc` (with `chmod 600 ~/.npmrc`) and leave any repo-local `.npmrc` with only the registry line.
+
+<CodeGroup>
+```ini ~/.npmrc
+@rouing:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=<YOUR_GITHUB_TOKEN>
+```
+
+```ini .npmrc (repo-local)
+@rouing:registry=https://npm.pkg.github.com
+```
+
+</CodeGroup>
+
+<Warning>
+  Never commit authentication tokens to a repository `.npmrc`, source file, or documentation page.
+</Warning>
+
+## Install the Package
+
+```bash
+npm install @rouing/doorking-protocol
+```
+
+## Subpath Imports
+
+Import from the root package or pull only the subpath your consumer needs:
+
+```ts
+// Root re-export
+import { pullResidentsImage, isDirectConnType } from '@rouing/doorking-protocol';
+
+// Targeted subpaths (keeps bundles minimal)
+import { normalizeGateCapabilities, type GateInfo } from '@rouing/doorking-protocol/contracts';
+import { DATA1812_SIZE, MAX_CARD_NUMBER } from '@rouing/doorking-protocol/board-1812';
+import { parseBridgeAuthority } from '@rouing/doorking-protocol/bridge-host';
+```
+
+All 7 declared subpath exports in `package.json`:
+
+| Subpath          | Source File                | Purpose                                                     |
+| ---------------- | -------------------------- | ----------------------------------------------------------- |
+| `.`              | `src/index.ts`             | Re-exports all 6 modules below                              |
+| `./series30`     | `src/series30-stream.ts`   | Series 30 and Series 4E byte-stream protocol                |
+| `./series1812`   | `src/series1812-stream.ts` | DoorKing 1812 Access Plus framed protocol                   |
+| `./board-1812`   | `src/board-1812.ts`        | `data1812.bin` geometry and card number bounds              |
+| `./bridge-host`  | `src/bridge-host.ts`       | ESP32-P4 Serial Bridge host authority validators            |
+| `./stream-utils` | `src/stream-utils.ts`      | `ByteStream`, `ProtocolError`, and `runProtocolSession`     |
+| `./contracts`    | `src/contracts.ts`         | Connection types, family guards, capabilities, and API DTOs |
+
+## Local Development & Verification
+
+When contributing directly to `rouing/doorking-protocol`:
+
+```bash
+npm ci
+npm run format:check
+npm run lint
+npm run typecheck
+node scripts/validate-docs7.mjs
+npm run build
+npm test
+```
+
+The package compiles with `tsconfig.json` targeting `es2022` and `module: "nodenext"` with `"lib": ["es2022"]` and `"types": []`, ensuring no Node.js or DOM globals leak into `src/`. Test files use `tsconfig.test.json` with Node's built-in test runner (`node --test`).

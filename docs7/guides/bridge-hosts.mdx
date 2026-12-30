@@ -1,0 +1,73 @@
+---
+title: 'Bridge Host Validation'
+description: 'Validate and normalize ESP32-P4 Serial Bridge authorities matching firmware url_host.c, plus v2.0.0 deprecation guidance.'
+---
+
+<Visibility for="agents">
+
+Bridge host validation rules (`src/bridge-host.ts`):
+
+- Always use `parseBridgeAuthority` and `isValidBridgeHost` for new code; store bare hostnames (`host` or `host:443`).
+- `extractBridgeHostFromWssUrl`, `isValidBridgeWssUrl`, and `hostOf` are `@deprecated` and will be removed in v2.0.0.
+- The bare host MUST be strictly `< 128` bytes (`BRIDGE_URL_HOST_MAX`) BEFORE stripping a single trailing FQDN dot.
+- Only `:443` is accepted as an explicit port; total authority length must be `<= 131` bytes (`BRIDGE_HOST_MAX_LEN`).
+
+</Visibility>
+
+`@rouing/doorking-protocol/bridge-host` enforces the shared DoorKing ESP32-P4 Serial Bridge authority contract (`DC-1`), matching the ESP-IDF firmware validator in `components/dks_core/src/url_host.c` (`DKS_URL_HOST_MAX = 128`).
+
+## Validate a Bridge Authority
+
+```ts
+import {
+  BRIDGE_WS_PATH,
+  isValidBridgeHost,
+  parseBridgeAuthority,
+} from '@rouing/doorking-protocol/bridge-host';
+
+const normalized = parseBridgeAuthority('Gate.Example.COM.:443');
+// -> 'gate.example.com'
+
+const rejected = parseBridgeAuthority('gate.example.com:8443');
+// -> null (only :443 is permitted)
+
+function configureBridge(input: unknown) {
+  if (!isValidBridgeHost(input)) {
+    throw new Error('Invalid ESP32-P4 bridge server host');
+  }
+  const canonicalHost = parseBridgeAuthority(input);
+  // Firmware connects to wss://<canonicalHost>/api/bridge/v1
+  return { serverHost: canonicalHost, path: BRIDGE_WS_PATH };
+}
+```
+
+## Exact Validation Rules (`DC-1`)
+
+`parseBridgeAuthority(authority)` accepts a string and returns a normalized lowercase hostname (without `:443` or trailing dot), or `null` when any rule fails:
+
+| Rule                       | Accepted                                                                 | Rejected                                             |
+| -------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------- |
+| Total length               | `1..131` chars (`BRIDGE_HOST_MAX_LEN`)                                   | Empty string or `> 131` chars                        |
+| Control / whitespace chars | Printable ASCII above `0x20` (excluding `0x7f`)                          | Spaces, tabs, `\r`, `\n`, `0x00..0x20`, `0x7f`       |
+| Forbidden delimiters       | None                                                                     | `/`, `?`, `#`, `@`, or multiple `:`                  |
+| Bare host length           | `1..127` chars (checked **before** stripping one trailing `.`)           | `>= 128` chars (`BRIDGE_URL_HOST_MAX`)               |
+| Trailing FQDN dot          | Single trailing dot stripped (`gate.example.com.` -> `gate.example.com`) | Leading `.`, leading/trailing `-`, or `..`           |
+| Character set              | `[a-zA-Z0-9.-]+`                                                         | Underscores, IPv6 brackets, Unicode, percent-escapes |
+| Explicit port              | Omitted or `:443` only (stripped on return)                              | `:80`, `:8443`, `:`, or any port other than `443`    |
+
+## Deprecated v2.0.0 Helpers
+
+The following transitional URL helpers remain exported for v1.x compatibility and are marked `@deprecated Removed in v2.0.0`:
+
+| Deprecated Helper                    | Replacement                   | Migration Note                                                                                       |
+| ------------------------------------ | ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `extractBridgeHostFromWssUrl(value)` | `parseBridgeAuthority(value)` | Pass the bare `serverHost` / `bridgeHost` field instead of a full `wss://.../api/bridge/v1` URL.     |
+| `isValidBridgeWssUrl(value)`         | `isValidBridgeHost(value)`    | Validate the host authority directly; build `wss://${host}${BRIDGE_WS_PATH}` only at transport edge. |
+| `hostOf(value)`                      | `parseBridgeAuthority(value)` | Strict authority parsing rejects arbitrary HTTP(S)/WS(S) schemes and non-443 ports.                  |
+
+<Warning>
+  Migrate callers from `bridgeUrl` / `serverUrl` to `bridgeHost` / `serverHost` and drop all three
+  deprecated helpers before upgrading to `@rouing/doorking-protocol` v2.0.0.
+</Warning>
+
+See exact signatures and constants in [`./bridge-host`](/reference/bridge-host).

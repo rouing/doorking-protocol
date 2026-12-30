@@ -1,0 +1,150 @@
+---
+title: 'Subpath ./series30'
+description: 'API reference for @rouing/doorking-protocol/series30: constants, opcodes, error classes, types, and async session functions.'
+---
+
+Import path: `@rouing/doorking-protocol/series30` (`src/series30-stream.ts`).
+
+Re-exports `ByteStream` and `StreamFactory` from `./stream-utils`.
+
+## Constants
+
+| Name                    | Value                | Notes                                                              |
+| ----------------------- | -------------------- | ------------------------------------------------------------------ |
+| `S30_IMAGE_SIZE`        | `131072` (`0x20000`) | Full `'B'`/`'D'` image size (`names` + `gap` + `phone` + `cards`)  |
+| `S30_NAMES_LEN`         | `64000`              | Names section length                                               |
+| `S30_GAP_LEN`           | `4992` (`0x1380`)    | `0xff` padding gap between names and phone                         |
+| `S30_PHONE_LEN`         | `30080` (`0x7580`)   | Phone section length                                               |
+| `S30_TRANSACTIONS_SIZE` | `100006`             | `'C'` pull size (`10,000 * 10`-byte ring + 6-byte trailer)         |
+| `S30_HEADER_LEN`        | `3968` (`0xf80`)     | Names header length sent in 4 chunks (`3 * 0x400 + 0x380`)         |
+| `RELAY_COUNT`           | `19`                 | Number of relay positions (`0..18`) in `'K'` and SetRelays strings |
+
+### `S30` Opcodes
+
+Frozen map of single-byte ASCII command/reply codes:
+
+| Key | Byte   | Key | Byte   | Key                | Byte   |
+| --- | ------ | --- | ------ | ------------------ | ------ |
+| `A` | `0x41` | `G` | `0x47` | `P`                | `0x50` |
+| `B` | `0x42` | `H` | `0x48` | `R`                | `0x52` |
+| `C` | `0x43` | `I` | `0x49` | `T`                | `0x54` |
+| `D` | `0x44` | `K` | `0x4b` | `X`                | `0x58` |
+| `E` | `0x45` | `M` | `0x4d` | `Y` _(deprecated)_ | `0x59` |
+| `F` | `0x46` | `O` | `0x4f` | `Z` _(deprecated)_ | `0x5a` |
+
+`S30.Y` and `S30.Z` are marked `@deprecated Removed in v2.0.0`.
+
+### `DEFAULT_SERIES30_TIMING`
+
+Frozen `Readonly<Series30Timing & { cleanupWriteTimeoutMs: number }>`:
+
+| Field                   | Default  | Purpose                                                                |
+| ----------------------- | -------- | ---------------------------------------------------------------------- |
+| `preFlushMs`            | `1000`   | Quiet window before handshake                                          |
+| `handshakeMs`           | `100`    | Wait between `'X'` wake-ups and reply collection                       |
+| `commMs`                | `400`    | Single-byte ack poll interval and send chunk pacing                    |
+| `retryTimeoutMs`        | `5000`   | Handshake/ack retry window                                             |
+| `idleTimeoutMs`         | `10000`  | Read idle timeout during `'B'`/`'C'` pulls                             |
+| `relayPreFlushMs`       | `250`    | Drain duration before relay command                                    |
+| `relaySetDelayMs`       | `50`     | Pause between SetRelays command byte and 3 packed bytes                |
+| `relayResponseMs`       | `30000`  | Relay reply wait timeout                                               |
+| `sendWireMs`            | `136000` | `Math.floor((131072 * 10) / 9600) * 1000` minimum wait for final `'X'` |
+| `abortDelayMs`          | `500`    | Pause after `'E'` abort write before closing                           |
+| `cleanupWriteTimeoutMs` | `2000`   | `DEFAULT_CLEANUP_WRITE_TIMEOUT_MS` bound on abort write                |
+| `sessionRetries`        | `3`      | Maximum session attempts                                               |
+
+## Errors & Types
+
+### `Series30ErrorCode` & `Series30Error`
+
+```ts
+export type Series30ErrorCode = 'BOARD_CHANGED_OUT_OF_BAND' | 'ABORTED';
+
+export class Series30Error extends ProtocolError {
+  declare readonly code?: Series30ErrorCode;
+  constructor(message: string, retryable = true, code?: Series30ErrorCode, options?: ErrorOptions);
+}
+```
+
+### Interfaces
+
+```ts
+export interface Series30Timing {
+  preFlushMs: number;
+  handshakeMs: number;
+  commMs: number;
+  retryTimeoutMs: number;
+  idleTimeoutMs: number;
+  relayPreFlushMs: number;
+  relaySetDelayMs: number;
+  relayResponseMs: number;
+  sendWireMs: number;
+  abortDelayMs: number;
+  cleanupWriteTimeoutMs?: number;
+  sessionRetries: number;
+}
+
+export interface Series30BoardInfo {
+  board: Uint8Array;
+  config: Uint8Array;
+  hasBoardInfo: boolean;
+  stamp1: number;
+  stamp2: number;
+  firmware: number;
+  capacity: number;
+}
+
+export interface Series30Options {
+  masterCode: string;
+  timing?: Partial<Series30Timing>;
+  onStatus?: (line: string) => void;
+  onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
+  now?: () => Date;
+  expectedCapacity?: number;
+  firmwareRange?: readonly [number, number];
+}
+
+export interface Series30SendOptions extends Series30Options {
+  stamp1?: number;
+  expectedStamps?: { stamp1: number; stamp2: number } | null;
+  onBodyStart?: () => void;
+}
+
+export interface Series30SendResult {
+  outcome: 'sent' | 'resumed';
+  stamp1: number;
+  stamp2: number;
+  firmware: number;
+}
+
+export interface Series30RelayOptions {
+  timing?: Partial<Series30Timing>;
+  onStatus?: (line: string) => void;
+  onDispatched?: () => void;
+  signal?: AbortSignal;
+}
+```
+
+## Pure Helpers
+
+| Function               | Signature                                                        | Behavior                                                                                           |
+| ---------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `relayCommandLetter`   | `(current: string, desired: string) => 'M' \| 'P' \| 'R' \| 'T'` | Compares relays `3..10` and `11..18` across 19-char `'0'`/`'1'`/`'2'` strings                      |
+| `relayCommand`         | `(current: string, desired: string) => number`                   | Returns `S30[relayCommandLetter(current, desired)]`                                                |
+| `masterCodeBytes`      | `(code: string) => Uint8Array`                                   | Validates 4 decimal digits and converts to 4 binary bytes `0..9`                                   |
+| `encodeClock`          | `(date: Date) => Uint8Array`                                     | Encodes 6-byte `'F'` BCD clock (midnight `0x92`, noon `0xb2`)                                      |
+| `packRelays`           | `(codes: string) => Uint8Array`                                  | Packs 19 relay codes into 3 bytes (only `'1'` sets a bit)                                          |
+| `unpackRelays`         | `(bytes: Uint8Array) => string`                                  | Unpacks 3 `'K'` reply bytes into a 19-char `'0'`/`'1'` string                                      |
+| `series30VerifyIgnore` | `(firmware?: number) => Record<string, Array<[number, number]>>` | Returns `names.bin` ignore ranges (`[0x15, 0x1d)`, plus `[0xc00, 0xf80)` when `firmware !== 0x32`) |
+
+## Session Functions
+
+| Function                | Signature                                                                                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `handshake`             | `(stream: ByteStream, options: Series30Options) => Promise<Series30BoardInfo>`                                                              |
+| `pullResidentsImage`    | `(connect: StreamFactory, options: Series30Options) => Promise<Uint8Array>`                                                                 |
+| `pullTransactionsImage` | `(connect: StreamFactory, options: Series30Options) => Promise<Uint8Array>`                                                                 |
+| `sendResidentsImage`    | `(connect: StreamFactory, image: Uint8Array, options: Series30SendOptions) => Promise<Series30SendResult>`                                  |
+| `getRelayCodes`         | `(connect: StreamFactory, options?: Series30RelayOptions) => Promise<string>`                                                               |
+| `setRelayCodes`         | `(connect: StreamFactory, current: string, desired: string, options?: Series30RelayOptions) => Promise<{ command: string; codes: string }>` |

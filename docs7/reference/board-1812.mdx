@@ -1,0 +1,37 @@
+---
+title: 'Subpath ./board-1812'
+description: 'API reference for @rouing/doorking-protocol/board-1812: data1812.bin geometry, diagnostic tail constants, and card number bounds.'
+---
+
+Import path: `@rouing/doorking-protocol/board-1812` (`src/board-1812.ts`).
+
+Pure numeric and tuple constants with zero runtime code or dependencies. Ideal for browser bundles, validators, and UI forms.
+
+## Image Geometry & Limits
+
+| Constant                       | Value             | Description                           |
+| ------------------------------ | ----------------- | ------------------------------------- |
+| `SERIES1812_IMAGE_SIZE`        | `6144` (`0x1800`) | Total size of `data1812.bin` in bytes |
+| `SERIES1812_MAX_RELAYS`        | `8`               | Maximum relays supported on 1812      |
+| `SERIES1812_BUILT_IN_RELAYS`   | `2`               | Built-in relays on 1812               |
+| `SERIES1812_ENTRY_CODE_DIGITS` | `5`               | Entry code digit width                |
+| `DATA1812_FILE`                | `'data1812.bin'`  | Canonical lowercase cache filename    |
+| `DATA1812_SIZE`                | `6144` (`0x1800`) | Alias of `SERIES1812_IMAGE_SIZE`      |
+| `DATA1812_BLOCK_SIZE`          | `64`              | Wire block size in bytes              |
+| `DATA1812_BLOCK_COUNT`         | `96`              | Block count (`96 * 64 === 6144`)      |
+| `DATA1812_FILL_BYTE`           | `0xff`            | Default erased fill byte              |
+
+## Troubleshooting Tail & Verification Ignore
+
+| Constant                 | Value                | Description                                                           |
+| ------------------------ | -------------------- | --------------------------------------------------------------------- |
+| `TROUBLESHOOTING_OFFSET` | `0x17d4` (`6100`)    | Start offset of the read-only opcode-`0x19` tail                      |
+| `TROUBLESHOOTING_SIZE`   | `21`                 | Byte length of the diagnostic tail                                    |
+| `VERIFY_IGNORE_1812`     | `[[0x17d4, 0x17e9]]` | Half-open `[start, end)` range excluded during post-send verification |
+
+## Cross-Family Card Number Bounds
+
+| Constant          | Value              | Description                                                                                                                            |
+| ----------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `MIN_CARD_NUMBER` | `0` (`0x0000`)     | Minimum valid directory card number                                                                                                    |
+| `MAX_CARD_NUMBER` | `65405` (`0xff7d`) | Maximum directory card number (`0xff7e..0xffff` are reserved board status events). 1812 card/transmitter device slots allow `0–65535`. |

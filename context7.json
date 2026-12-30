@@ -1,0 +1,14 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "DoorKing Shared Protocol",
+  "description": "Browser-safe TypeScript/ESM package (@rouing/doorking-protocol) for DoorKing Series 30/4E and 1812 wire streams, board geometry constants, bridge-host validators, and shared API contracts.",
+  "branch": "main",
+  "folders": ["docs7"],
+  "excludeFolders": ["dist", "test", "node_modules"],
+  "rules": [
+    "All modules are browser-safe ESM with zero runtime dependencies and no Node.js or DOM globals in src/.",
+    "Use parseBridgeAuthority and isValidBridgeHost for ESP32-P4 bridge hostnames; WSS URL helpers are deprecated until v2.0.0.",
+    "Call normalizeGateCapabilities to produce fail-closed GateCapabilities objects with freshly allocated arrays.",
+    "Job error codes are UPPER_SNAKE_CASE literals including BOARD_CHANGED_OUT_OF_BAND, CLOUD_STATE_CONFLICT, CLOUD_PARTIAL_APPLY, and CLOUD_TRANSMIT_UNKNOWN."
+  ]
+}

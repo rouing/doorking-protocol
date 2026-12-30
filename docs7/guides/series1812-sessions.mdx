@@ -1,0 +1,129 @@
+---
+title: 'Series 1812 Sessions'
+description: 'Use the framed DoorKing 1812 Access Plus protocol for handshakes, 64-byte block transfers, checksums, rewinds, and clock finalization.'
+---
+
+<Visibility for="agents">
+
+DoorKing 1812 wire invariants (`src/series1812-stream.ts`, `src/board-1812.ts`):
+
+- Every outbound frame is `[seq, op, payload.length + 3, ...payload]` where `seq` is `seqCounter + 1` (`0x02..0xFF`; `seqCounter` tracks `0x01..0xFE`).
+- Inbound `reply[1] === 0x16` (NAK) or `reply[2] !== expectedLen` resets `seqCounter = 1`.
+- Compatibility suffix in the 12-byte `0x17` handshake reply must equal `'AA'`; non-`'AA'` throws non-retryable `Series1812Error`. Any 4-digit system ID is accepted (IDs other than `KNOWN_SYSTEM_ID_1812` / `1971` log a warning).
+- `mode: 'network'` (default) uses `0x04` auth and reads `0x48` (72 bytes); `mode: 'serial'` uses `0x02` auth and reads `0x40` (64 bytes). Both finish auth with trailing `0x02`.
+- Always exclude `series1812VerifyIgnore()` (`[0x17D4, 0x17E9)`) during post-send verification because `pullResidents1812` populates it from opcode `0x19`.
+
+</Visibility>
+
+`@rouing/doorking-protocol/series1812` implements the DoorKing 1812 Access Plus (known handshake system ID `1971`, `KNOWN_SYSTEM_ID_1812`) framed protocol for both `network` (default) and `serial` link modes.
+
+## Frame Format & Sequence Counter
+
+Every outbound frame uses `encodeFrame1812(seq, op, payload)`:
+
+```text
+[seq, op, totalLen, ...payload]
+```
+
+- `totalLen = 3 + payload.length` (maximum `0xff`, so payload max is `252` bytes).
+- `FrameSession` maintains `seqCounter` from `0x01` through `0xfe` (wrapping `0xfe -> 0x01`) and writes `seqCounter + 1` (`0x02..0xff`) on the wire.
+- On a NAK (`reply[1] === 0x16`) or length mismatch (`reply[2] !== expectedLen`), `seqCounter` resets to `0x01`.
+- Error recovery writes the 3-byte reset frame `[0x0f, 0x0f, 0x0f]`, resets `seqCounter = 1`, waits for the 5-byte `0x0f` reply (up to 5 tries), drains stray bytes, and re-seeks with `0x09`.
+
+## Handshake & Authentication
+
+<Steps>
+  <Step title="Pre-flush">
+    Reads and discards stale bytes until the link stays quiet for `preFlushMs` (default `250` ms).
+  </Step>
+  <Step title="Handshake ('0x17')">
+    Sends `0x17` (up to 5 attempts) and parses the 12-byte reply into `BoardInfo` (`boardId`,
+    `fwRev`, `compatSuffix`). Non-`'AA'` compatibility codes abort immediately without retrying.
+  </Step>
+  <Step title="Address & auth mode ('0x09', '0x04' or '0x02')">
+    Seeks to `0x0000`, sends `0x04` (`mode: 'network'`, default) or `0x02` (`mode: 'serial'`), and
+    reads the first block via `0x0d` (`0x48` = 72 bytes on network; `0x40` = 64 bytes on serial)
+    followed by `0x0f` 16-bit additive checksum verification.
+  </Step>
+  <Step title="Master code check & trailing '0x02'">
+    Reads the board's uint16 little-endian master code from bytes `0..1` of the first block. A
+    mismatch throws non-retryable `Series1812Error`. On match, sends trailing `0x02`.
+  </Step>
+</Steps>
+
+## Pulling Residents and Transactions
+
+```ts
+import { pullResidents1812, pullTransactions1812 } from '@rouing/doorking-protocol/series1812';
+import type { StreamFactory } from '@rouing/doorking-protocol/stream-utils';
+
+export async function pull1812(connect: StreamFactory, masterCode: string) {
+  // 6,144-byte data1812.bin (96 x 64 B) plus 21-byte opcode-0x19 tail at offset 0x17D4.
+  const { data: residents, boardInfo } = await pullResidents1812(connect, {
+    masterCode,
+    mode: 'network',
+    onProgress: (percent) => console.log(`1812 pull: ${percent}%`),
+  });
+
+  // 6,528-byte RCV_OUT.BIN (102 x 64 B starting at 0x3300, ending at 0x4C80).
+  const { data: transactions } = await pullTransactions1812(connect, {
+    masterCode,
+    mode: 'network',
+  });
+
+  return { boardInfo, residents, transactions };
+}
+```
+
+## Sending Residents (Direct Flash Write)
+
+<Warning>
+  `sendResidents1812` writes directly to board flash, has no out-of-band stamp check, and does NOT
+  consult the API server's default-off 1812 write policy (`dks.enable1812Writes`).
+</Warning>
+
+```ts
+import { sendResidents1812, series1812VerifyIgnore } from '@rouing/doorking-protocol/series1812';
+import type { StreamFactory } from '@rouing/doorking-protocol/stream-utils';
+
+export async function write1812Flash(
+  connect: StreamFactory,
+  residents: Uint8Array,
+  masterCode: string,
+) {
+  // Sends 96 x 64 B: 0x0E write -> 0x0F checksum -> 0x01 commit -> 0x12 poll until 0x15.
+  await sendResidents1812(connect, residents, {
+    masterCode,
+    mode: 'network',
+  });
+
+  // Exclude the read-only 0x19 diagnostic tail during check-pull verification.
+  return series1812VerifyIgnore();
+}
+```
+
+## Block Checkpoints, Rewinds, and Recovery
+
+All three transfers share the same `transferBlocks` loop:
+
+| Transfer                          | Start Op | Base Addr | Blocks          | End Addr | End Rewind |
+| --------------------------------- | -------- | --------- | --------------- | -------- | ---------- |
+| Residents pull (`data1812.bin`)   | `0x03`   | `0x0000`  | `96` (6,144 B)  | `0x1800` | `6` blocks |
+| Residents send (`data1812.bin`)   | `0x05`   | `0x0000`  | `96` (6,144 B)  | `0x1800` | `6` blocks |
+| Transactions pull (`RCV_OUT.BIN`) | `0x06`   | `0x3300`  | `102` (6,528 B) | `0x4c80` | `2` blocks |
+
+- Every 10 blocks, the session sends `0x09` with the expected address and confirms via `0x08`. On mismatch, it rewinds 10 blocks (up to 5 total rewinds per transfer).
+- Failed block reads or writes trigger `[0x0f, 0x0f, 0x0f]` sequence recovery and re-seek to the failed block (up to `blockRetries`, default `10`).
+- During sends, each 64-byte block runs `0x0e` write, `0x0f` checksum verification, `0x01` commit, and up to 4 `0x12` status polls waiting for `0x15` (`WRITE_DONE`, sleeping `writePollDelayMs` on `0x14` `WRITE_BUSY`).
+
+## Clock Sync, Finalize, and Disconnect
+
+After every transfer completes, `setClockAndFinalize` sends:
+
+1. **`0x07` Set Clock:** 8 bytes encoded by `encodeClock1812(now())`. Note that `hour === 0` stays `0x00` (unlike Series 30 midnight `0x92`), and `hour > 12` subtracts 12. Requires `reply[1] === 0x0b` within `clockTimeoutMs` (`1000` ms), reading with full `frameTimeoutMs` so late replies are consumed cleanly (up to 4 tries).
+2. **`0x21` Finalize:** Sent only after receiving an in-time `0x0b` acknowledgment to `0x07` within `clockTimeoutMs`; marks the transfer complete on the board.
+3. **`0x0c` Disconnect:** Always sent in both success and error paths via `FrameSession.disconnect()`, bounded by `cleanupWriteTimeoutMs` (`2_000` ms default), followed by `disconnectDelayMs` (`50` ms) and `stream.close()`.
+
+## Standalone Handshake & Helpers
+
+Use `handshake1812(stream, options)` to authenticate on an already-open `ByteStream` without pre-flushing or running a transfer. Pure helpers `checksum1812`, `encodeClock1812`, `encodeFrame1812`, `parseHandshake1812`, and `series1812VerifyIgnore` are documented in [`./series1812`](/reference/series1812).

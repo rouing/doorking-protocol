@@ -1,0 +1,119 @@
+---
+title: 'Capabilities & Contracts'
+description: 'Normalize fail-closed GateCapabilities, check connection types and system families, and handle v1.5.0 DK Cloud job errors and send blockers.'
+---
+
+<Visibility for="agents">
+
+Critical contract invariants (`src/contracts.ts`, v1.5.0):
+
+- Never hardcode board-family rules in clients; consume server-published `GateCapabilities`.
+- Always pass untrusted or partial capability payloads through `normalizeGateCapabilities(raw, fallbackFamily)`. Missing/invalid booleans default to `false` (including `supportsDkCloud` and `supportsLocalSerialSend`), numbers to `0`, `entryCodeDigits` to `0` unless strictly `4` or `5`, and arrays to freshly allocated `[]` copies.
+- `systemFamily` resolves in order: valid `raw?.systemFamily` -> valid `fallbackFamily` -> `'series30'` (`EMPTY_RESTRICTED_CAPABILITIES.systemFamily`).
+- `GateInfo.dkCloudEnabled` must be treated as disabled unless strictly `=== true`.
+- `isGateSettingKind` is `@deprecated` and scheduled for removal in v2.0.0.
+
+</Visibility>
+
+`@rouing/doorking-protocol/contracts` is the single source of truth for connection-type lists, system-family guards, `GateCapabilities`, `GateInfo`, `Job`, `SendDiffItem`, `SendBlocker`, and `ApiKeyScope` shared by `api/`, `web-ui/`, and `mcp/`.
+
+## Connection Types & System Families
+
+| Group Constant      | Values                                                               | Type Guard                |
+| ------------------- | -------------------------------------------------------------------- | ------------------------- |
+| `SOAP_CONN_TYPES`   | `'dks_cellular'`, `'dks_data_ip'`, `'dks_voip'`, `'im_server_modem'` | `isSoapConnType(value)`   |
+| `DIRECT_CONN_TYPES` | `'network_tcp'`, `'rs232'`, `'serial_bridge'`                        | `isDirectConnType(value)` |
+| `CLIENT_CONN_TYPES` | `'local_serial'`                                                     | `isClientConnType(value)` |
+| `CONN_TYPES`        | Union of all 8 values above                                          | —                         |
+| `SYSTEM_FAMILIES`   | `'series30'`, `'series4e'`, `'series1812'`                           | `isSystemFamily(value)`   |
+
+```ts
+import {
+  isDirectConnType,
+  isSoapConnType,
+  isSystemFamily,
+} from '@rouing/doorking-protocol/contracts';
+
+function describeLink(connType: string, family: string) {
+  if (!isSystemFamily(family)) throw new Error(`Unknown family: ${family}`);
+  if (isDirectConnType(connType)) return `${family}: direct stream`;
+  if (isSoapConnType(connType)) return `${family}: DKS Cloud SOAP`;
+  return `${family}: client-bridged or unknown`;
+}
+```
+
+## Fail-Closed `normalizeGateCapabilities`
+
+Use `normalizeGateCapabilities(raw, fallbackFamily)` whenever reading cached or network-returned capabilities. It never mutates or shares array references from `EMPTY_RESTRICTED_CAPABILITIES`.
+
+```ts
+import {
+  EMPTY_RESTRICTED_CAPABILITIES,
+  normalizeGateCapabilities,
+  type GateCapabilities,
+} from '@rouing/doorking-protocol/contracts';
+
+const safe: GateCapabilities = normalizeGateCapabilities(untrustedPayload, 'series1812');
+
+// Every boolean defaults to false unless strictly === true.
+// Every number defaults to 0 unless a safe integer >= 0.
+// serialBauds keeps only positive safe integers.
+// entryCodeDigits accepts only 4 or 5; otherwise 0.
+// allowedConnTypes filters through CONN_TYPES.
+// areaCodeModes keeps only 10 or 255.
+// liveRelaysReason keeps only 'connection' | 'family' | 'boardRevision' (else omitted).
+// liveRelaysMessage keeps strings, otherwise null.
+// Empty input returns a fresh copy matching EMPTY_RESTRICTED_CAPABILITIES.
+```
+
+<Info>
+  In v1.5.0, `GateCapabilities` includes `supportsDkCloud` (true only for Series 30 SOAP gates
+  eligible for the DK Cloud overlay) and `supportsLocalSerialSend` (false when `dkCloudEnabled ===
+  true`). Both default to `false` under `normalizeGateCapabilities` and
+  `EMPTY_RESTRICTED_CAPABILITIES`.
+</Info>
+
+## v1.5.0 Job Errors, Cloud Recovery & Send Blockers
+
+Jobs (`Job`) and send previews (`SendBlocker`) carry structured machine fields so clients can render exact recovery actions without parsing prose:
+
+```ts
+import type {
+  CloudConflictItem,
+  CloudRecoveryAction,
+  Job,
+  JobErrorCode,
+  SendBlocker,
+} from '@rouing/doorking-protocol/contracts';
+
+function handleJobError(job: Job) {
+  const code: JobErrorCode | undefined = job.errorCode;
+  const recovery: CloudRecoveryAction | undefined = job.recovery;
+  const conflicts: CloudConflictItem[] = job.conflicts ?? [];
+
+  switch (code) {
+    case 'BOARD_CHANGED_OUT_OF_BAND':
+      return 'Board programmed elsewhere; pull first or confirm overwrite.';
+    case 'LOCAL_RELAY_UNCONFIRMED':
+      return 'Web Serial relay trigger did not receive confirmation.';
+    case 'CLOUD_STATE_CONFLICT':
+      return `${conflicts.length} portal conflict(s); suggested action: ${recovery ?? 'check_pull'}.`;
+    case 'CLOUD_PARTIAL_APPLY':
+      return `Partial DK Cloud apply; suggested action: ${recovery ?? 'repair_in_portal'}.`;
+    case 'CLOUD_TRANSMIT_UNKNOWN':
+      return `DK Cloud transmit outcome unknown; suggested action: ${recovery ?? 'check_pull'}.`;
+    default:
+      return job.error ?? 'Unknown error';
+  }
+}
+
+function summarizeBlockers(blockers: SendBlocker[]): string[] {
+  return blockers.map((b) => `[${b.source}:${b.code}] ${b.message}`);
+}
+```
+
+`CloudConflictItem` is sanitized by design: it carries only `kind` (`'resident' | 'vendor' | 'card' | 'setting' | 'schedule'`), optional `directoryCode` (`''` when blank on the portal), and `fields: string[]` — never portal IDs, field values, or private notes.
+
+`SendBlocker` distinguishes `source: 'board_profile'` (board revision/capability constraints) from `source: 'dk_cloud'` (DK Cloud overlay constraints) and optionally references the blocked `SendChange` item.
+
+See every interface, constant, and `ApiKeyScope` literal in [`./contracts`](/reference/contracts).

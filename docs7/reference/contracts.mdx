@@ -1,0 +1,227 @@
+---
+title: 'Subpath ./contracts'
+description: 'API reference for @rouing/doorking-protocol/contracts: connection types, GateCapabilities, GateInfo, Job, SendBlocker, and ApiKeyScope.'
+---
+
+Import path: `@rouing/doorking-protocol/contracts` (`src/contracts.ts`).
+
+Canonical shared types, runtime lists, type guards, and fail-closed normalizer consumed by `api/`, `web-ui/`, and `mcp/`. See [Capabilities & Contracts](/guides/capabilities-and-contracts) for usage guidance.
+
+## Constants & Type Guards
+
+| Constant                        | Values                                                                                                                                                        |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SOAP_CONN_TYPES`               | `'dks_cellular'`, `'dks_data_ip'`, `'dks_voip'`, `'im_server_modem'`                                                                                          |
+| `DIRECT_CONN_TYPES`             | `'network_tcp'`, `'rs232'`, `'serial_bridge'`                                                                                                                 |
+| `CLIENT_CONN_TYPES`             | `'local_serial'`                                                                                                                                              |
+| `CONN_TYPES`                    | `[...SOAP_CONN_TYPES, ...DIRECT_CONN_TYPES, ...CLIENT_CONN_TYPES]`                                                                                            |
+| `SYSTEM_FAMILIES`               | `'series30'`, `'series4e'`, `'series1812'`                                                                                                                    |
+| `GATE_SETTING_KINDS`            | `'text'`, `'number'`, `'bool'`, `'enum'`, `'timeRange'`, `'dayMask'`, `'relayMask'`, `'date'`, `'device'`, `'time'`, `'monthDay'`, `'bitMask'`, `'floorMask'` |
+| `EMPTY_RESTRICTED_CAPABILITIES` | Frozen `Readonly<GateCapabilities>` with all booleans `false`, numbers `0`, arrays `[]`, `systemFamily: 'series30'`, `liveRelaysMessage: null`                |
+
+| Function                    | Signature                                                                                      | Notes                                                        |
+| --------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `isDirectConnType`          | `(connType: unknown) => connType is DirectConnType`                                            | Checks `DIRECT_CONN_TYPES`                                   |
+| `isSoapConnType`            | `(connType: unknown) => connType is SoapConnType`                                              | Checks `SOAP_CONN_TYPES`                                     |
+| `isClientConnType`          | `(connType: unknown) => connType is ClientConnType`                                            | Checks `CLIENT_CONN_TYPES`                                   |
+| `isSystemFamily`            | `(value: unknown) => value is SystemFamily`                                                    | Checks `SYSTEM_FAMILIES`                                     |
+| `isGateSettingKind`         | `(value: unknown) => value is GateSettingKind`                                                 | `@deprecated Removed in v2.0.0`                              |
+| `normalizeGateCapabilities` | `(raw?: Partial<GateCapabilities> \| null, fallbackFamily?: SystemFamily) => GateCapabilities` | Returns a fresh fail-closed copy with newly allocated arrays |
+
+## Connection, Family & Board Types
+
+```ts
+export type ConnType = (typeof CONN_TYPES)[number];
+export type SoapConnType = (typeof SOAP_CONN_TYPES)[number];
+export type DirectConnType = (typeof DIRECT_CONN_TYPES)[number];
+export type ClientConnType = (typeof CLIENT_CONN_TYPES)[number];
+export type SystemFamily = (typeof SYSTEM_FAMILIES)[number];
+
+export interface BoardNotice {
+  severity: 'info' | 'warning';
+  code: string;
+  message: string;
+}
+
+export interface BoardInfo {
+  boardId: number;
+  fwRev: number;
+  compatSuffix: string;
+  notices?: BoardNotice[];
+}
+
+export type BoardModel =
+  '1833' | '1834' | '1835' | '1837' | '1838' | '1803PC' | '1815' | '1817' | '1818';
+
+// BoardRevision: one uppercase letter, 'A' through 'Z' ('Z' means Z or higher).
+
+export type MemPlus = 'Y' | 'N';
+export type AreaCodeMode = 10 | 255;
+export type GateSettingKind = (typeof GATE_SETTING_KINDS)[number];
+
+export interface GateSettingOption {
+  value: string;
+  label: string;
+}
+
+export type LiveRelaysReason = 'connection' | 'family' | 'boardRevision';
+export type LogoMode = 'with_name' | 'replace_name';
+export type LogoSlot = 'icon' | 'icon_dark' | 'banner' | 'banner_dark';
+export type GateRole = 'admin' | 'editor' | 'readonly' | 'resident';
+```
+
+## `GateCapabilities` & `GateInfo`
+
+```ts
+export interface GateCapabilities {
+  systemFamily: SystemFamily;
+  liveRelays: boolean;
+  fullImageSync: boolean;
+  incrementalTransactions: boolean;
+  serverInitiated: boolean;
+  maxRelays: number;
+  builtInRelays: number;
+  maxDirectorySlots: number;
+  imageSizeBytes: number;
+  writesEnabled: boolean;
+  supportsTracker: boolean;
+  supportsElevators: boolean;
+  supportsApb: boolean;
+  supportsAreaCodes: boolean;
+  supportsDirDigits: boolean;
+  supportsHiddenDirectory: boolean;
+  supportsFlashCodes: boolean;
+  supportsCallForward: boolean;
+  supportsDnd: boolean;
+  supportsBoardEmail: boolean;
+  supportsDeviceTypes: boolean;
+  supportsResidentTimeZones: boolean;
+  entryCodeDigits: number;
+  allowedConnTypes: ConnType[];
+  areaCodeModes: AreaCodeMode[];
+  supportsOutsideLineDigit: boolean;
+  supportsDownloadStamps: boolean;
+  supportsMemPlus: boolean;
+  supportsRelay0: boolean;
+  supportsCards: boolean;
+  supportsSecurityLevels: boolean;
+  /** True only when the gate can use the DK Cloud overlay (Series 30 SOAP). */
+  supportsDkCloud: boolean;
+  /** True when Web Serial Send is allowed (false when dkCloudEnabled === true). */
+  supportsLocalSerialSend: boolean;
+  serialBauds: number[];
+  localRelays: boolean;
+  manualRelayRefreshOnly: boolean;
+  liveRelaysReason?: LiveRelaysReason;
+  liveRelaysMessage?: string | null;
+}
+
+export interface GateInfo {
+  phoneNumber: string;
+  siteName: string;
+  addedAt: string;
+  role: GateRole;
+  logoUrl: string | null;
+  logoDarkUrl: string | null;
+  bannerUrl: string | null;
+  bannerDarkUrl: string | null;
+  logoMode: LogoMode;
+  logoSlug: string | null;
+  customDomain: string | null;
+  systemFamily: SystemFamily;
+  boardInfo?: BoardInfo | null;
+  connType: ConnType;
+  capabilities: GateCapabilities;
+  openableRelays: number[];
+  boardModel: BoardModel | null;
+  boardRevision: BoardRevision | null;
+  memPlus: MemPlus | null;
+  /** Treat anything other than true as disabled. */
+  dkCloudEnabled?: boolean;
+}
+```
+
+## Jobs, Cloud Conflicts & Send Diffs (v1.5.0)
+
+```ts
+export type JobErrorCode =
+  | 'BOARD_CHANGED_OUT_OF_BAND'
+  | 'LOCAL_RELAY_UNCONFIRMED'
+  | 'CLOUD_STATE_CONFLICT'
+  | 'CLOUD_PARTIAL_APPLY'
+  | 'CLOUD_TRANSMIT_UNKNOWN';
+
+export type CloudRecoveryAction = 'overwrite' | 'retry' | 'repair_in_portal' | 'check_pull';
+
+export interface CloudConflictItem {
+  kind: 'resident' | 'vendor' | 'card' | 'setting' | 'schedule';
+  directoryCode?: string;
+  fields: string[];
+}
+
+export interface Job {
+  state: 'idle' | 'running' | 'done' | 'failed';
+  what?: string;
+  phoneNumber?: string;
+  user?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  log: string[];
+  error?: string;
+  errorCode?: JobErrorCode;
+  recovery?: CloudRecoveryAction;
+  conflicts?: CloudConflictItem[];
+  adding?: boolean;
+  busyElsewhere?: boolean;
+  localSync?: boolean;
+  linkOffline?: true;
+  percent: number | null;
+  phase: string | null;
+}
+
+export interface SendDiffField {
+  field: string;
+  from: string;
+  to: string;
+  fieldKey?: string;
+  secret?: boolean;
+}
+
+export interface SendDiffItem {
+  key: string;
+  label: string;
+  change: 'added' | 'removed' | 'changed';
+  fields: SendDiffField[];
+}
+
+export type SendChange = SendDiffItem;
+
+export interface SendBlocker {
+  source: 'board_profile' | 'dk_cloud';
+  code: string;
+  change?: SendChange;
+  message: string;
+}
+```
+
+## `ApiKeyScope`
+
+```ts
+export type ApiKeyScope =
+  | 'gate:read'
+  | 'directory:read'
+  | 'directory:write'
+  | 'transactions:read'
+  | 'insights:read'
+  | 'history:read'
+  | 'settings:read'
+  | 'settings:write'
+  | 'gate:pull'
+  | 'gate:send'
+  | 'relays:read'
+  | 'relays:trigger'
+  | 'schedules:read'
+  | 'schedules:write'
+  | 'cameras:read'
+  | 'cameras:write';
+```
