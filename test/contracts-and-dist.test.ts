@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { isBuiltin } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -236,9 +237,24 @@ test('EMPTY_RESTRICTED_CAPABILITIES is immutable and normalizeGateCapabilities f
   assert.deepEqual(bounds.serialBauds, [9600]);
   assert.equal(normalizeGateCapabilities({ entryCodeDigits: 4 }).entryCodeDigits, 4);
   assert.equal(normalizeGateCapabilities({ entryCodeDigits: 5 }).entryCodeDigits, 5);
+
+  // DK Cloud capability flags fail closed (strict === true).
+  assert.equal(EMPTY_RESTRICTED_CAPABILITIES.supportsDkCloud, false);
+  assert.equal(EMPTY_RESTRICTED_CAPABILITIES.supportsLocalSerialSend, false);
+  assert.equal(normalizeGateCapabilities({ supportsDkCloud: true }).supportsDkCloud, true);
+  assert.equal(
+    normalizeGateCapabilities({ supportsLocalSerialSend: true }).supportsLocalSerialSend,
+    true,
+  );
+  const cloudCorrupted = normalizeGateCapabilities({
+    supportsDkCloud: 'true' as unknown as boolean,
+    supportsLocalSerialSend: 1 as unknown as boolean,
+  });
+  assert.equal(cloudCorrupted.supportsDkCloud, false);
+  assert.equal(cloudCorrupted.supportsLocalSerialSend, false);
 });
 
-test('packed tarball excludes runtime-globals.d.ts, dist/*.d.ts stays isolated, and TS 7 consumer smoke passes in browser and Node profiles', async () => {
+test('packed tarball excludes runtime-globals.d.ts, dist/*.js has zero Node imports, dist/*.d.ts stays isolated, and TS 7 consumer smoke passes in browser and Node profiles', async () => {
   const repoRoot = fileURLToPath(new URL('..', import.meta.url));
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- reads this repo's package.json via import.meta.url
   const pkgRaw = await fs.readFile(path.join(repoRoot, 'package.json'), 'utf8');
@@ -272,19 +288,32 @@ test('packed tarball excludes runtime-globals.d.ts, dist/*.d.ts stays isolated, 
     await fs.mkdir(pkgDir, { recursive: true });
     execFileSync('tar', ['-xzf', tarballPath, '--strip-components=1', '-C', pkgDir]);
 
-    // Ensure no emitted declaration file references runtime-globals.
+    // Ensure emitted .d.ts files never reference runtime-globals and dist/*.js has zero Node-only imports.
+    const specifierRe =
+      /(?:\b(?:from|import)\s*['"]([^'"]+)['"]|\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\))/g;
     const distDir = path.join(pkgDir, 'dist');
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- lists unpacked dist/ directory in mkdtemp
     const distFiles = await fs.readdir(distDir);
     for (const file of distFiles) {
-      if (!file.endsWith('.d.ts')) continue;
+      if (!file.endsWith('.d.ts') && !file.endsWith('.js')) continue;
       // eslint-disable-next-line security/detect-non-literal-fs-filename -- scans temporary unpacked dist/ directory
       const content = await fs.readFile(path.join(distDir, file), 'utf8');
-      assert.equal(
-        content.includes('runtime-globals'),
-        false,
-        `dist/${file} must not reference build-only runtime-globals.d.ts`,
-      );
+      if (file.endsWith('.d.ts')) {
+        assert.equal(
+          content.includes('runtime-globals'),
+          false,
+          `dist/${file} must not reference build-only runtime-globals.d.ts`,
+        );
+        continue;
+      }
+      for (const match of content.matchAll(specifierRe)) {
+        const spec = match[1] ?? match[2] ?? '';
+        assert.equal(
+          isBuiltin(spec),
+          false,
+          `dist/${file} must not import Node-only builtin module "${spec}"`,
+        );
+      }
     }
 
     const consumerDir = path.join(tmpDir, 'consumer');
@@ -299,6 +328,13 @@ test('packed tarball excludes runtime-globals.d.ts, dist/*.d.ts stays isolated, 
         '  pullResidents1812,',
         '  pullResidentsImage,',
         '  type ByteStream,',
+        '  type CloudConflictItem,',
+        '  type CloudRecoveryAction,',
+        '  type GateInfo,',
+        '  type Job,',
+        '  type JobErrorCode,',
+        '  type SendBlocker,',
+        '  type SendChange,',
         '  type StreamFactory,',
         "} from '@rouing/doorking-protocol';",
         "import type { ByteStream as S30ByteStream } from '@rouing/doorking-protocol/series30';",
@@ -315,7 +351,19 @@ test('packed tarball excludes runtime-globals.d.ts, dist/*.d.ts stays isolated, 
         'const _same: S30ByteStream = null as unknown as ByteStream;',
         "const _err: ProtocolError = new Series30Error('x', false, 'ABORTED');",
         "const _err2: ProtocolError = new Series1812Error('y', true);",
-        'void [_same, _err, _err2, pullResidents1812, pullResidentsImage, factory];',
+        'type Equal<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;',
+        "const _conflictKeys: Equal<keyof CloudConflictItem, 'kind' | 'directoryCode' | 'fields'> = true;",
+        "const _conflictKinds: Equal<CloudConflictItem['kind'], 'resident' | 'vendor' | 'card' | 'setting' | 'schedule'> = true;",
+        "const _conflictBlank: CloudConflictItem = { kind: 'resident', directoryCode: '', fields: ['phone'] };",
+        "const _conflictNoCode: CloudConflictItem = { kind: 'setting', fields: ['talkTime'] };",
+        "const _recoveries: Equal<CloudRecoveryAction, 'overwrite' | 'retry' | 'repair_in_portal' | 'check_pull'> = true;",
+        "const _errorCodes: Equal<JobErrorCode, 'BOARD_CHANGED_OUT_OF_BAND' | 'LOCAL_RELAY_UNCONFIRMED' | 'CLOUD_STATE_CONFLICT' | 'CLOUD_PARTIAL_APPLY' | 'CLOUD_TRANSMIT_UNKNOWN'> = true;",
+        "const _job: Pick<Job, 'recovery' | 'conflicts'> = { recovery: 'retry', conflicts: [_conflictBlank] };",
+        "const _overlay: Pick<GateInfo, 'dkCloudEnabled'> = { dkCloudEnabled: true };",
+        "const _blockerSources: Equal<SendBlocker['source'], 'board_profile' | 'dk_cloud'> = true;",
+        "const _blockerChange: Equal<NonNullable<SendBlocker['change']>, SendChange> = true;",
+        "const _blocker: SendBlocker = { source: 'board_profile', code: 'X', message: 'm' };",
+        'void [_same, _err, _err2, _conflictKeys, _conflictKinds, _conflictBlank, _conflictNoCode, _recoveries, _errorCodes, _job, _overlay, _blockerSources, _blockerChange, _blocker, pullResidents1812, pullResidentsImage, factory];',
         '',
       ].join('\n'),
     );

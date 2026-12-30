@@ -155,6 +155,10 @@ export interface GateCapabilities {
   supportsRelay0: boolean;
   supportsCards: boolean;
   supportsSecurityLevels: boolean;
+  /** True only when the gate can use the DK Cloud overlay (Series 30 SOAP). */
+  supportsDkCloud: boolean;
+  /** True when Web Serial Send is allowed (`false` when `dkCloudEnabled === true`). */
+  supportsLocalSerialSend: boolean;
   serialBauds: number[];
   /** The on-site relay test from the browser over Web Serial. */
   localRelays: boolean;
@@ -202,6 +206,8 @@ export const EMPTY_RESTRICTED_CAPABILITIES: Readonly<GateCapabilities> = Object.
   supportsRelay0: false,
   supportsCards: false,
   supportsSecurityLevels: false,
+  supportsDkCloud: false,
+  supportsLocalSerialSend: false,
   serialBauds: Object.freeze([] as number[]) as number[],
   localRelays: false,
   manualRelayRefreshOnly: false,
@@ -276,6 +282,8 @@ export function normalizeGateCapabilities(
     supportsRelay0: boolOrFalse(input.supportsRelay0),
     supportsCards: boolOrFalse(input.supportsCards),
     supportsSecurityLevels: boolOrFalse(input.supportsSecurityLevels),
+    supportsDkCloud: boolOrFalse(input.supportsDkCloud),
+    supportsLocalSerialSend: boolOrFalse(input.supportsLocalSerialSend),
     serialBauds: Array.isArray(input.serialBauds)
       ? input.serialBauds.filter(
           (value): value is number =>
@@ -317,10 +325,28 @@ export interface GateInfo {
   boardModel: BoardModel | null;
   boardRevision: BoardRevision | null;
   memPlus: MemPlus | null;
+  /** Whether the DK Cloud overlay is enabled. Clients treat anything other than `true` as disabled. */
+  dkCloudEnabled?: boolean;
 }
 
 /** Why a job failed, where a client offers its own recovery action. */
-export type JobErrorCode = 'BOARD_CHANGED_OUT_OF_BAND' | 'LOCAL_RELAY_UNCONFIRMED';
+export type JobErrorCode =
+  | 'BOARD_CHANGED_OUT_OF_BAND'
+  | 'LOCAL_RELAY_UNCONFIRMED'
+  | 'CLOUD_STATE_CONFLICT'
+  | 'CLOUD_PARTIAL_APPLY'
+  | 'CLOUD_TRANSMIT_UNKNOWN';
+
+/** Recovery action offered by clients for a failed or conflicted DK Cloud operation. */
+export type CloudRecoveryAction = 'overwrite' | 'retry' | 'repair_in_portal' | 'check_pull';
+
+/** Sanitized conflict entry for DK Cloud sends (never includes portal IDs, values, or notes). */
+export interface CloudConflictItem {
+  kind: 'resident' | 'vendor' | 'card' | 'setting' | 'schedule';
+  /** Directory code for the conflicted record (`''` when blank on the portal). */
+  directoryCode?: string;
+  fields: string[];
+}
 
 /** `GET G/job`: the gate connection (pull or send), its log lines, and structured progress. */
 export interface Job {
@@ -333,6 +359,8 @@ export interface Job {
   log: string[];
   error?: string;
   errorCode?: JobErrorCode;
+  recovery?: CloudRecoveryAction;
+  conflicts?: CloudConflictItem[];
   adding?: boolean;
   busyElsewhere?: boolean;
   localSync?: boolean;
@@ -360,6 +388,14 @@ export interface SendDiffItem {
 
 /** Alias preserving existing `SendChange` name used by `api/` and `web-ui/`. */
 export type SendChange = SendDiffItem;
+
+/** One reason a Send is blocked, from the board profile or from DK Cloud. */
+export interface SendBlocker {
+  source: 'board_profile' | 'dk_cloud';
+  code: string;
+  change?: SendChange;
+  message: string;
+}
 
 export type ApiKeyScope =
   | 'gate:read'
