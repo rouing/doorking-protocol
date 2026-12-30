@@ -134,7 +134,7 @@ npm test
 | `prepack`        | `npm run clean && npm run build`                             | Cleans and builds before packing a tarball.                      |
 | `prepublishOnly` | `npm run build && npm test`                                  | Builds and runs tests before `npm publish`.                      |
 
-CI and publishing are split into two jobs in `.github/workflows/publish.yml` on Node 24:
+CI and publishing are split into two jobs in `.github/workflows/publish.yml` on Node 26:
 
 - **`verify` (every push to `main` and pull request):** runs `npm ci`, checks that the TypeScript 7 `tsc` binary is active, then runs `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run build`, `npm test`, a clean-tree `npm pack --dry-run` export check, a clean-tree `npm publish --dry-run`, and `publint` on the packed tarball.
 - **`publish` (`v*` tags and manual `workflow_dispatch` from `main`):** depends on `verify`, checks that the release tag matches `package.json` version (for example `v1.4.0`), and publishes `@rouing/doorking-protocol` to `https://npm.pkg.github.com`.

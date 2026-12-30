@@ -104,7 +104,7 @@ test('stream-utils hexByte, concatBytes, checkAborted, and sleepAbortable behave
   );
 });
 
-test('built dist/ exports load natively under Node 24 with rewritten .js specifiers', async () => {
+test('built dist/ exports load natively under Node 26 with rewritten .js specifiers', async () => {
   const distDir = new URL('../dist/', import.meta.url);
   const exists = await fs.access(distDir).then(
     () => true,
