@@ -1169,7 +1169,7 @@ test('M-22a: collectReply preserves valid protoLevel 0x58 in clean, echoed, and 
     assert.equal(info.board[0], 0x58, `readLimit=${readLimit}, echo=${prefixEcho}`);
     assert.equal(info.stamp1, 0x11223344, `readLimit=${readLimit}, echo=${prefixEcho}`);
     assert.equal(info.stamp2, 0x55667788, `readLimit=${readLimit}, echo=${prefixEcho}`);
-    assert.ok(board.wire[0]?.includes(S30.I), `proto 0x58 must send I master code`);
+    assert.equal(board.lastCode, '1234', `proto 0x58 must send I master code`);
   }
 });
 
@@ -1433,7 +1433,7 @@ test('R2-1 & R3-2: collectReply handles echoed fragmented G replies, nine echoes
   assert.equal(info50.board[0], 0x50);
   assert.equal(info50.stamp1, 0x11223344);
   assert.equal(info50.stamp2, 0x55667788);
-  assert.ok(b50.wire[0]?.includes(S30.I));
+  assert.equal(b50.lastCode, '1234');
 
   // 2. Spare echo + 0x45 reply split 8+1 with an empty read between (no 'I' sent).
   const b45 = makeBoard(0x45, 0x01020304, 0x05060708);
@@ -1450,7 +1450,7 @@ test('R2-1 & R3-2: collectReply handles echoed fragmented G replies, nine echoes
   assert.equal(info45.board[0], 0x45);
   assert.equal(info45.stamp1, 0x01020304);
   assert.equal(info45.stamp2, 0x05060708);
-  assert.equal(b45.wire[0]?.includes(S30.I), false);
+  assert.equal(b45.lastCode, '');
 
   // 3. Nine echoes followed by a delayed full G reply (0x50).
   const bEcho9 = makeBoard(0x50, 0xaabbccdd, 0x12345678);
