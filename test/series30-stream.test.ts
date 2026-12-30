@@ -1476,7 +1476,7 @@ test('R2-1 & R3-2: collectReply handles echoed fragmented G replies, nine echoes
     { masterCode: '1234', timing },
   );
   assert.equal(infoNoInfo.hasBoardInfo, false);
-  assert.equal(bNoInfo.wire[0]?.includes(S30.I), false);
+  assert.equal(bNoInfo.lastCode, '');
 });
 
 test('R3-1 & R3-3: Series30 handles Object.create(null) rejection with cleanup and preserves plain-object status retry rules', async () => {
@@ -1673,7 +1673,7 @@ test('collectReply preserves 0x58 replies whose stamp1 starts with one to four 0
       assert.equal(info.board[0], 0x58, label);
       assert.equal(info.stamp1, stamp1, label);
       assert.equal(info.stamp2, 0x55667788, label);
-      assert.ok(board.wire[0]?.includes(S30.I), label);
+      assert.equal(board.lastCode, '1234', label);
     }
   }
 });
