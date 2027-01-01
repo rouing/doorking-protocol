@@ -337,6 +337,10 @@ export type JobErrorCode =
   | 'CLOUD_PARTIAL_APPLY'
   | 'CLOUD_TRANSMIT_UNKNOWN';
 
+/** Authoritative outcome for a DK Cloud send job (`what: 'send'`). */
+export type JobSendResult =
+  'sent' | 'earlierSendArrived' | 'earlierSendArrivedChangesLeft' | 'stoppedBeforeSend';
+
 /** Recovery action offered by clients for a failed or conflicted DK Cloud operation. */
 export type CloudRecoveryAction = 'overwrite' | 'retry' | 'repair_in_portal' | 'check_pull';
 
@@ -359,6 +363,7 @@ export interface Job {
   log: string[];
   error?: string;
   errorCode?: JobErrorCode;
+  sendResult?: JobSendResult;
   recovery?: CloudRecoveryAction;
   conflicts?: CloudConflictItem[];
   adding?: boolean;
@@ -367,6 +372,7 @@ export interface Job {
   linkOffline?: true;
   percent: number | null;
   phase: string | null;
+  accountFenceUntil?: string;
 }
 
 /** One changed field within a `SendDiffItem` (carries structured `fieldKey` and `secret` metadata for masking). */

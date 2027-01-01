@@ -1,11 +1,11 @@
 ---
 title: 'Capabilities & Contracts'
-description: 'Normalize fail-closed GateCapabilities, check connection types and system families, and handle v1.5.0 DK Cloud job errors and send blockers.'
+description: 'Normalize fail-closed GateCapabilities, check connection types and system families, and handle v1.5.0–v1.6.0 DK Cloud job outcomes, errors, and send blockers.'
 ---
 
 <Visibility for="agents">
 
-Critical contract invariants (`src/contracts.ts`, v1.5.0):
+Critical contract invariants (`src/contracts.ts`, v1.6.0):
 
 - Never hardcode board-family rules in clients; consume server-published `GateCapabilities`.
 - Always pass untrusted or partial capability payloads through `normalizeGateCapabilities(raw, fallbackFamily)`. Missing/invalid booleans default to `false` (including `supportsDkCloud` and `supportsLocalSerialSend`), numbers to `0`, `entryCodeDigits` to `0` unless strictly `4` or `5`, and arrays to freshly allocated `[]` copies.

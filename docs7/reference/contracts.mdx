@@ -168,7 +168,7 @@ export interface GateInfo {
 }
 ```
 
-## Jobs, Cloud Conflicts & Send Diffs (v1.5.0)
+## Jobs, Cloud Conflicts & Send Diffs (v1.5.0–v1.6.0)
 
 ```ts
 export type JobErrorCode =
@@ -177,6 +177,9 @@ export type JobErrorCode =
   | 'CLOUD_STATE_CONFLICT'
   | 'CLOUD_PARTIAL_APPLY'
   | 'CLOUD_TRANSMIT_UNKNOWN';
+
+export type JobSendResult =
+  'sent' | 'earlierSendArrived' | 'earlierSendArrivedChangesLeft' | 'stoppedBeforeSend';
 
 export type CloudRecoveryAction = 'overwrite' | 'retry' | 'repair_in_portal' | 'check_pull';
 
@@ -196,6 +199,7 @@ export interface Job {
   log: string[];
   error?: string;
   errorCode?: JobErrorCode;
+  sendResult?: JobSendResult;
   recovery?: CloudRecoveryAction;
   conflicts?: CloudConflictItem[];
   adding?: boolean;
@@ -204,6 +208,7 @@ export interface Job {
   linkOffline?: true;
   percent: number | null;
   phase: string | null;
+  accountFenceUntil?: string;
 }
 
 export interface SendDiffField {
