@@ -115,6 +115,9 @@ export async function safeSend(
     if (err instanceof Series30Error && err.code === 'BOARD_CHANGED_OUT_OF_BAND') {
       // Prompt operator to pull first or explicitly confirm overwrite.
     }
+    if (err instanceof Series30Error && err.code === 'UNSUPPORTED_FIRMWARE_TAIL') {
+      // No image data was sent. Show err.message; retrying the same image fails again.
+    }
     throw err;
   }
 }

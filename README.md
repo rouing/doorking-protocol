@@ -35,7 +35,7 @@ Subpath guides, wire protocol notes, board geometry references, and contract typ
 ## Features
 
 - **Zero runtime deps:** Browser-safe ESM, no `node:` imports, `sideEffects: false`.
-- **Series 30 / 4E (`./series30`):** Framing, checksums, and memory read/write streams.
+- **Series 30 / 4E (`./series30`):** Framing, checksums, and memory read/write streams. Sends are refused before any image data is written when the board's firmware cannot store the image's header tail (`UNSUPPORTED_FIRMWARE_TAIL`).
 - **DoorKing 1812 (`./series1812`, `./board-1812`):** Streams and board layout constants.
 - **Bridge hosts (`./bridge-host`):** `bridgeHost` / `serverHost` normalization and validation.
 - **Utilities & contracts (`./stream-utils`, `./contracts`):** Buffer helpers and API types.
@@ -113,4 +113,4 @@ This is an independent open-source project and is not affiliated with, endorsed 
 
 Licensed under the [MIT License](LICENSE).
 
-_Last reviewed: 2027-01-01_
+_Last reviewed: 2027-01-02_

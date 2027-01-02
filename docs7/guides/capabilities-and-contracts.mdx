@@ -123,25 +123,33 @@ function summarizeBlockers(blockers: SendBlocker[]): string[] {
 Added in `v1.7.0` (2027-01-01), [`./dormancy`](/reference/dormancy) evaluates whether stored board settings are currently active or dormant ("stored, not in use") across Series 30, Series 4E, and Series 1812 gates. The same functions and types are re-exported from `.` and `./contracts`.
 
 - **Precedence:** field-level capability -> parent switch -> per-relay availability (Relay 0 before Tracker).
+- **Extent:** `extent: 'whole'` means the entire stored value is unused. `extent: 'partial'` means the field is still in use, but the relays listed in `dormantRelays` are not. Show partial fields as active and name only those relays.
 - **Privacy & safety:** Secret keys (`masterCode`, `password`, `dslPassword`) always return `null`. `SettingDormancy.storedValue` is populated only for `relay1Time` and `relay2Time` when Tracker locks them to `0s`. Entry-code ranges never appear in `storedValue`, `reason`, or `DormantNote.message`.
 - **Cross-language parity:** Import `@rouing/doorking-protocol/vectors/dormancy.json` (`contractVersion: "1.7.0"`) to verify TypeScript, Kotlin, and C# implementations against the same expected `SettingDormancy` outputs.
 
 ```ts
+import type { GateInfo } from '@rouing/doorking-protocol/contracts';
 import {
   collectSettingDormancyNotes,
   settingDormancy,
   type SettingDormancyContext,
 } from '@rouing/doorking-protocol/dormancy';
 
-const ctx: SettingDormancyContext = {
-  systemFamily: 'series30',
-  settings: { apbMode: 'Active', apbRelaysIn: '1,2,11' },
-  capabilities,
-  prefs: { tracker: { enabled: true, tracker1: false, tracker2: true } },
-};
+// A Series 30 gate that supports Anti-Pass Back and Tracker.
+export function describeApbRelays(gate: GateInfo) {
+  const ctx: SettingDormancyContext = {
+    systemFamily: gate.systemFamily,
+    settings: { apbMode: 'Active', apbRelaysIn: '1,2,11' },
+    capabilities: gate.capabilities,
+    prefs: { tracker: { enabled: true, tracker1: false, tracker2: true } },
+  };
 
-const field = settingDormancy('apbRelaysIn', ctx);
-const notes = collectSettingDormancyNotes(ctx);
+  // { code: 'TRACKER_OFF', extent: 'partial', controlledBy: 'tracker.tracker1', dormantRelays: [11], reason: '...' }
+  const field = settingDormancy('apbRelaysIn', ctx);
+  // One note: key 'apbRelays', keys ['apbRelaysIn']
+  const notes = collectSettingDormancyNotes(ctx);
+  return { field, notes };
+}
 ```
 
 See every interface, constant, and `ApiKeyScope` literal in [`./contracts`](/reference/contracts), and every dormancy rule and vector detail in [`./dormancy`](/reference/dormancy).

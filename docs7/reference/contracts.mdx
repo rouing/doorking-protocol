@@ -273,3 +273,30 @@ export {
   type SettingDormancyContext,
 } from './dormancy.ts';
 ```
+
+`SettingDormancy` describes one field. `DormantNote` is the grouped, ready-to-display form:
+
+```ts
+export interface SettingDormancy {
+  code: DormantReasonCode;
+  /** 'partial' when only some of the selected relays are unavailable. */
+  extent: 'whole' | 'partial';
+  controlledBy: string;
+  reason: string;
+  /** Set only for relay1Time and relay2Time. */
+  storedValue?: string;
+  /** 0-based relay numbers stored in the field but unavailable. */
+  dormantRelays?: number[];
+}
+
+export interface DormantNote {
+  scope: DormantScope;
+  code: DormantReasonCode;
+  key: string;
+  label: string;
+  message: string;
+  keys?: string[];
+}
+```
+
+The shared test vectors are a separate JSON export, `@rouing/doorking-protocol/vectors/dormancy.json`. See [`./dormancy`](/reference/dormancy) for the rules, every reason code, and a vector test example.
