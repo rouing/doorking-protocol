@@ -8,7 +8,7 @@ description: 'Run Series 30 and Series 4E raw byte-stream handshakes, pull/send 
 Series 30 & 4E wire invariants (`src/series30-stream.ts`):
 
 - Series 4E (`1803PC`, `1815`, `1817`, `1818`) shares the Series 30 wire codec; pass the family's `firmwareRange` (default `[0x1f, 0x32]`).
-- `sendResidentsImage` checks `options.expectedStamps` before the first `D` write and throws non-retryable `Series30Error` with `code: 'BOARD_CHANGED_OUT_OF_BAND'` on stamp mismatch. The check is skipped when `expectedStamps` is absent (`null`/`undefined`), board info is missing (`!info.hasBoardInfo`), or board stamps are blank (`0/0` or `0xffffffff/0xffffffff`).
+- `sendResidentsImage` checks `options.expectedStamps` before the first `D` write and throws non-retryable `Series30Error` with `code: 'BOARD_CHANGED_OUT_OF_BAND'` on stamp mismatch. The check is skipped when `expectedStamps` is absent (`null`/`undefined`), board info is missing (`!info.hasBoardInfo`), or board stamps are blank (`0/0` or `0xffffffff/0xffffffff`). On firmware `!== 0x32`, it also checks `[0xC00, 0xF80)` before the first `D` write and throws non-retryable `Series30Error` with `code: 'UNSUPPORTED_FIRMWARE_TAIL'` if any byte is `!== 0xFF`.
 - On post-send verification, always exclude `series30VerifyIgnore(firmware)` ranges (`names.bin` `[0x15, 0x1D)`, plus `[0xC00, 0xF80)` when `firmware !== 0x32`).
 - `S30.Y` and `S30.Z` are deprecated and scheduled for removal in v2.0.0.
 - `getRelayCodes` and `setRelayCodes` do not perform a master-code handshake; they connect, drain for `relayPreFlushMs` (250 ms), and send `K` or `M`/`P`/`R`/`T`.
@@ -108,7 +108,7 @@ export async function safeSend(
         // Fired once right after writing the first 'D' command byte.
       },
     });
-    // Exclude wire-overwritten ranges during check-pull verification.
+    // Exclude these ranges during check-pull verification.
     const ignoreRanges = series30VerifyIgnore(result.firmware);
     return { result, ignoreRanges };
   } catch (err) {
@@ -124,10 +124,10 @@ If a retry happens after a complete transmission whose stamps (`stamp1` + `stamp
 
 ## Post-Send Verification Ignore Ranges
 
-`series30VerifyIgnore(firmware)` returns the exact byte ranges in `names.bin` that `sendResidentsImage` overwrites on the wire:
+`series30VerifyIgnore(firmware)` returns the byte ranges in `names.bin` to ignore during post-send verification:
 
-- `[0x15, 0x1d)`: download stamps 1 and 2 (`stamp1` and `stamp2`, 4 bytes LE each).
-- `[0xc00, 0xf80)`: filled with `0xff` when `firmware !== 0x32` (preserved from the image when `firmware === 0x32`).
+- `[0x15, 0x1d)`: download stamps 1 and 2 (`stamp1` and `stamp2`, 4 bytes LE each), written during the send.
+- `[0xc00, 0xf80)`: ignored only when `firmware !== 0x32`. The image must already be all `0xff` here, or the send is refused with `UNSUPPORTED_FIRMWARE_TAIL` before `'D'`.
 
 ## Live Relay Control
 
@@ -169,6 +169,6 @@ Aborting after `onDispatched` fires cannot undo the already-transmitted relay co
 
 ## Error Handling & Cleanup
 
-On failure or abort, `abortStream` writes `'E'` (`0x45`) with a bounded `cleanupWriteTimeoutMs` (`2_000` ms default), pauses `abortDelayMs` (`500` ms), and closes the stream before invoking `onStatus`. Wrong master codes, unsupported firmware bytes, mismatched `expectedCapacity`, `BOARD_CHANGED_OUT_OF_BAND`, and `ABORTED` all set `retryable = false`.
+On failure or abort, `abortStream` writes `'E'` (`0x45`) with a bounded `cleanupWriteTimeoutMs` (`2_000` ms default), pauses `abortDelayMs` (`500` ms), and closes the stream before invoking `onStatus`. Wrong master codes, unsupported firmware bytes, mismatched `expectedCapacity`, `BOARD_CHANGED_OUT_OF_BAND`, `UNSUPPORTED_FIRMWARE_TAIL`, and `ABORTED` all set `retryable = false`.
 
 See the full export list in [`./series30`](/reference/series30).

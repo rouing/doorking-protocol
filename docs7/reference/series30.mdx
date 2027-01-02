@@ -58,13 +58,22 @@ Frozen `Readonly<Series30Timing & { cleanupWriteTimeoutMs: number }>`:
 ### `Series30ErrorCode` & `Series30Error`
 
 ```ts
-export type Series30ErrorCode = 'BOARD_CHANGED_OUT_OF_BAND' | 'ABORTED';
+export type Series30ErrorCode =
+  'BOARD_CHANGED_OUT_OF_BAND' | 'ABORTED' | 'UNSUPPORTED_FIRMWARE_TAIL';
 
 export class Series30Error extends ProtocolError {
   declare readonly code?: Series30ErrorCode;
   constructor(message: string, retryable = true, code?: Series30ErrorCode, options?: ErrorOptions);
 }
 ```
+
+Added in `v1.7.0` (2027-01-01): before writing `'D'`, `sendResidentsImage` inspects `image.subarray(0xc00, 0xf80)` whenever `info.firmware !== 0x32`. If any byte in that tail range is not `0xff`, it throws a non-retryable `Series30Error` (`retryable: false`, `code: 'UNSUPPORTED_FIRMWARE_TAIL'`) with the message:
+
+```text
+Board firmware 0x<hex> cannot store header data at 0xC00–0xF80.
+```
+
+`series30VerifyIgnore(firmware)` continues to ignore `[0xc00, 0xf80)` when `firmware !== 0x32`, so sends stay valid when the tail is all `0xff`.
 
 ### Interfaces
 

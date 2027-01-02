@@ -1,16 +1,17 @@
 ---
 title: 'Root Export (.)'
-description: 'Reference for the @rouing/doorking-protocol root entry point re-exporting all six browser-safe protocol modules.'
+description: 'Reference for the @rouing/doorking-protocol root entry point re-exporting all seven browser-safe protocol modules and the dormancy vectors subpath.'
 ---
 
 Import path: `@rouing/doorking-protocol` (`src/index.ts` -> `dist/index.js` + `dist/index.d.ts`).
 
-The root entry point is a pure barrel re-export of all six subpath modules with zero additional code or side effects.
+The root entry point is a pure barrel re-export of all seven runtime subpath modules with zero additional code or side effects. The JSON test-vector file (`./vectors/dormancy.json`) is exported separately and is not re-exported from `.`.
 
 ```ts
 export * from './board-1812.ts';
 export * from './bridge-host.ts';
 export * from './contracts.ts';
+export * from './dormancy.ts';
 export * from './series30-stream.ts';
 export * from './series1812-stream.ts';
 export * from './stream-utils.ts';
@@ -18,14 +19,16 @@ export * from './stream-utils.ts';
 
 ## Subpath Index
 
-| Subpath          | Source File                | Contents                                                                                             | Reference                                 |
-| ---------------- | -------------------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| `./series30`     | `src/series30-stream.ts`   | Series 30/4E handshake, pull/send, clock/relay helpers, `S30`, `Series30Error`                       | [View reference](/reference/series30)     |
-| `./series1812`   | `src/series1812-stream.ts` | 1812 framed handshake, pull/send, checksum/clock/frame helpers, `S1812`, `Series1812Error`           | [View reference](/reference/series1812)   |
-| `./board-1812`   | `src/board-1812.ts`        | `data1812.bin` geometry constants, `VERIFY_IGNORE_1812`, card bounds                                 | [View reference](/reference/board-1812)   |
-| `./bridge-host`  | `src/bridge-host.ts`       | `BRIDGE_*` constants, `parseBridgeAuthority`, `isValidBridgeHost`, deprecated URL helpers            | [View reference](/reference/bridge-host)  |
-| `./stream-utils` | `src/stream-utils.ts`      | `ByteStream`, `StreamFactory`, `ProtocolError`, `runProtocolSession`, byte/timer helpers             | [View reference](/reference/stream-utils) |
-| `./contracts`    | `src/contracts.ts`         | Connection types, family guards, `GateCapabilities`, `GateInfo`, `Job`, `SendBlocker`, `ApiKeyScope` | [View reference](/reference/contracts)    |
+| Subpath                   | Source File                | Contents                                                                                                                  | Reference                                 |
+| ------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `./series30`              | `src/series30-stream.ts`   | Series 30/4E handshake, pull/send, clock/relay helpers, `S30`, `Series30Error`                                            | [View reference](/reference/series30)     |
+| `./series1812`            | `src/series1812-stream.ts` | 1812 framed handshake, pull/send, checksum/clock/frame helpers, `S1812`, `Series1812Error`                                | [View reference](/reference/series1812)   |
+| `./board-1812`            | `src/board-1812.ts`        | `data1812.bin` geometry constants, `VERIFY_IGNORE_1812`, card bounds                                                      | [View reference](/reference/board-1812)   |
+| `./bridge-host`           | `src/bridge-host.ts`       | `BRIDGE_*` constants, `parseBridgeAuthority`, `isValidBridgeHost`, deprecated URL helpers                                 | [View reference](/reference/bridge-host)  |
+| `./stream-utils`          | `src/stream-utils.ts`      | `ByteStream`, `StreamFactory`, `ProtocolError`, `runProtocolSession`, byte/timer helpers                                  | [View reference](/reference/stream-utils) |
+| `./contracts`             | `src/contracts.ts`         | Connection types, family guards, `GateCapabilities`, `GateInfo`, `Job`, `SendBlocker`, `ApiKeyScope`, dormancy re-exports | [View reference](/reference/contracts)    |
+| `./dormancy`              | `src/dormancy.ts`          | `settingDormancy`, `collectSettingDormancyNotes`, `SettingDormancy`, `DormantNote`, `DormantReasonCode`                   | [View reference](/reference/dormancy)     |
+| `./vectors/dormancy.json` | `vectors/dormancy.json`    | Plain-string JSON export (`contractVersion: "1.7.0"`) for TS, Kotlin, and C# parity tests                                 | [View reference](/reference/dormancy)     |
 
 <Tip>
   For browser bundles that only need constants, host validation, or TypeScript contract types,

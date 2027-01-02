@@ -77,11 +77,12 @@ export const DEFAULT_SERIES30_TIMING: Readonly<Series30Timing & { cleanupWriteTi
     sessionRetries: 3,
   });
 
-export type Series30ErrorCode = 'BOARD_CHANGED_OUT_OF_BAND' | 'ABORTED';
+export type Series30ErrorCode =
+  'BOARD_CHANGED_OUT_OF_BAND' | 'ABORTED' | 'UNSUPPORTED_FIRMWARE_TAIL';
 
 /**
  * A protocol failure; retryable = false for answers another attempt cannot change (wrong master code, wrong board, cancel).
- * code names a failure the caller acts on ('BOARD_CHANGED_OUT_OF_BAND', 'ABORTED').
+ * code names a failure the caller acts on ('BOARD_CHANGED_OUT_OF_BAND', 'ABORTED', 'UNSUPPORTED_FIRMWARE_TAIL').
  */
 export class Series30Error extends ProtocolError {
   declare readonly code?: Series30ErrorCode;
@@ -125,7 +126,6 @@ export const S30_TRANSACTIONS_SIZE = 100_006;
 /** The names header sent in four pieces (3 x 0x400 + 0x380) before the paced body. */
 export const S30_HEADER_LEN = 0xf80;
 const CHUNK = 0x400;
-const HEADER_TAIL = 0x380;
 const STAMP1_OFFSET = 0x15;
 const STAMP2_OFFSET = 0x19;
 const DEFAULT_FIRMWARE_RANGE: readonly [number, number] = [0x1f, 0x32];
@@ -646,8 +646,9 @@ export interface Series30SendResult {
 }
 
 /**
- * Byte ranges in `names.bin` that `sendResidentsImage` intentionally overwrites on the wire:
- * `[0x15, 0x1D)` (download stamps 1 and 2) and, on firmware `!== 0x32`, `[0xC00, 0xF80)` (0xFF header tail).
+ * Byte ranges in `names.bin` ignored during post-send verification:
+ * `[0x15, 0x1D)` (download stamps 1 and 2 written on the wire) and, on firmware `!== 0x32`, `[0xC00, 0xF80)`
+ * (required to be all `0xFF` before send; older firmware does not store header data there).
  * Pass to `verifySend(..., { ignore: series30VerifyIgnore(firmware) })` so check-pull verification ignores only those ranges.
  */
 export function series30VerifyIgnore(firmware?: number): Record<string, Array<[number, number]>> {
@@ -661,10 +662,13 @@ export function series30VerifyIgnore(firmware?: number): Record<string, Array<[n
 
 /**
  * Sends the whole board image ('D'), as DoorKing32: header piece 0 with stamp 1 at 0x15 and stamp 2 (now) at 0x19,
- * pieces 1-2, piece 3 (image 0xC00-0xF80 on firmware 0x32, else 0xFF), then the names body, 0xFF pad (4992), phone
- * and cards in 1 KB chunks paced at CommunicationTimer, each preceded by an 'E' check; then waits for the final 'X'.
+ * pieces 1-2, piece 3 (image 0xC00-0xF80; refused with `UNSUPPORTED_FIRMWARE_TAIL` before 'D' if any byte is non-0xFF
+ * on firmware !== 0x32), then the names body, 0xFF pad (4992), phone and cards in 1 KB chunks paced at
+ * CommunicationTimer, each preceded by an 'E' check; then waits for the final 'X'.
  * A retry after a complete transmission whose stamps the board already reports sends 'H' instead (FUN_004c8f80).
- * Before the first 'D', a board whose download stamps differ from options.expectedStamps is refused.
+ * Before the first 'D', a board whose download stamps differ from options.expectedStamps is refused with
+ * `BOARD_CHANGED_OUT_OF_BAND`, and a non-0x32 board whose image carries non-0xFF bytes in `[0xC00, 0xF80)` is refused
+ * with `UNSUPPORTED_FIRMWARE_TAIL`.
  */
 export async function sendResidentsImage(
   connect: StreamFactory,
@@ -703,6 +707,16 @@ export async function sendResidentsImage(
     }
     // After this send's first 'D' the board may report the stamps that attempt wrote in header piece 0.
     if (!wroteD) checkExpectedStamps(info, options.expectedStamps);
+    if (info.firmware !== 0x32) {
+      const imageTail = image.subarray(3 * CHUNK, S30_HEADER_LEN);
+      if (imageTail.some((byte) => byte !== 0xff)) {
+        throw new Series30Error(
+          `Board firmware ${hex(info.firmware)} cannot store header data at 0xC00–0xF80.`,
+          false,
+          'UNSUPPORTED_FIRMWARE_TAIL',
+        );
+      }
+    }
     const stamp2 = nowSeconds();
     const firstD = !wroteD;
     await stream.write(one(S30.D), signal);
@@ -711,16 +725,12 @@ export async function sendResidentsImage(
     const header = image.slice(0, CHUNK);
     putU32le(header, STAMP1_OFFSET, stamp1);
     putU32le(header, STAMP2_OFFSET, stamp2);
-    const tail =
-      info.firmware === 0x32
-        ? image.subarray(3 * CHUNK, S30_HEADER_LEN)
-        : new Uint8Array(HEADER_TAIL).fill(0xff);
     let sentBytes = 0;
     for (const piece of [
       header,
       image.subarray(CHUNK, 2 * CHUNK),
       image.subarray(2 * CHUNK, 3 * CHUNK),
-      tail,
+      image.subarray(3 * CHUNK, S30_HEADER_LEN),
     ]) {
       checkAborted(signal);
       await stream.write(piece, signal);

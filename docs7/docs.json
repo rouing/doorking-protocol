@@ -136,7 +136,8 @@
               "reference/board-1812",
               "reference/bridge-host",
               "reference/stream-utils",
-              "reference/contracts"
+              "reference/contracts",
+              "reference/dormancy"
             ]
           }
         ]

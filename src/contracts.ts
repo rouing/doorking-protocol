@@ -420,3 +420,13 @@ export type ApiKeyScope =
   | 'schedules:write'
   | 'cameras:read'
   | 'cameras:write';
+
+export {
+  collectSettingDormancyNotes,
+  settingDormancy,
+  type DormantNote,
+  type DormantReasonCode,
+  type DormantScope,
+  type SettingDormancy,
+  type SettingDormancyContext,
+} from './dormancy.ts';

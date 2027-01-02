@@ -1,6 +1,6 @@
 {
   "name": "@rouing/doorking-protocol",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Shared DoorKing Series 30 & Series 1812 wire stream protocols, board geometry constants, and API contract types.",
   "type": "module",
   "sideEffects": false,
@@ -19,6 +19,7 @@
     "dist/",
     "src/",
     "!src/runtime-globals.d.ts",
+    "vectors/",
     "LICENSE",
     "README.md"
   ],
@@ -50,7 +51,12 @@
     "./contracts": {
       "types": "./dist/contracts.d.ts",
       "import": "./dist/contracts.js"
-    }
+    },
+    "./dormancy": {
+      "types": "./dist/dormancy.d.ts",
+      "import": "./dist/dormancy.js"
+    },
+    "./vectors/dormancy.json": "./vectors/dormancy.json"
   },
   "scripts": {
     "clean": "rm -rf dist",

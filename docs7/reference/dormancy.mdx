@@ -1,0 +1,220 @@
+---
+title: 'Subpath ./dormancy'
+description: 'API reference for @rouing/doorking-protocol/dormancy and ./vectors/dormancy.json: types, precedence, invariants, and cross-language test vectors.'
+---
+
+<Visibility for="agents">
+
+Critical dormancy invariants (`src/dormancy.ts`, v1.7.0):
+
+- Precedence is strictly: field-level capability -> parent switch -> per-relay availability (Relay 0 before Tracker).
+- Emptiness: `'0'` is treated as empty for `relay0Time`, `emailGmtOffset`, and `emailSmtpPort`, and `'0.0.0.0'` is treated as empty for `emailDns1`. Fields with a distinct blank form (`facilityCode1..10`, `outsideLineDigit`) keep `'0'` as non-empty.
+- Secret keys (`masterCode`, `password`, `dslPassword`) always return `null` and must never be passed into `SettingDormancyContext.settings`.
+- `SettingDormancy.storedValue` is permitted ONLY for `relay1Time` and `relay2Time` (when Tracker locks the strike time to `0s`).
+- Entry-code range values (`relay*EntryCodeRangeFrom/To`) are never embedded in `storedValue`, `reason`, or `DormantNote.message`.
+- A parent key never marks itself `PARENT_DISABLED`.
+- `./vectors/dormancy.json` is a plain-string JSON subpath export (`contractVersion: "1.7.0"`) for cross-language parity across TypeScript, Kotlin, and C#.
+
+</Visibility>
+
+Import paths:
+
+- Runtime module: `@rouing/doorking-protocol/dormancy` (`src/dormancy.ts`, also re-exported from `.` and `./contracts`)
+- Test vectors JSON: `@rouing/doorking-protocol/vectors/dormancy.json` (`vectors/dormancy.json`, plain-string subpath export)
+
+Pure, browser-safe single source of truth for board setting dormancy ("stored, not in use") across Series 30, Series 4E, and Series 1812 gates. Added in `v1.7.0` (2027-01-01).
+
+## Types
+
+### `DormantScope`
+
+Domain surface where a stored value is currently dormant:
+
+```ts
+export type DormantScope =
+  | 'setting'
+  | 'resident'
+  | 'gateConfig'
+  | 'tracker'
+  | 'portal'
+  | 'email'
+  | 'domain'
+  | 'login'
+  | 'camera'
+  | 'schedule'
+  | 'bridge';
+```
+
+### `DormantReasonCode`
+
+Stable machine-readable reason code for client grouping and UI indicators:
+
+```ts
+export type DormantReasonCode =
+  | 'PARENT_DISABLED'
+  | 'MODE_INACTIVE'
+  | 'CAPABILITY_UNSUPPORTED'
+  | 'TRACKER_OFF'
+  | 'TRACKER_LOCKED'
+  | 'RELAY_NOT_OPENABLE'
+  | 'PORTAL_CAPABILITY_OFF'
+  | 'RAW_UNRECOGNIZED'
+  | 'SLOT_INAPPLICABLE';
+```
+
+### `SettingDormancy`
+
+Per-field dormancy annotation attached to `GateSettingRow.dormant` when a stored value is inactive:
+
+```ts
+export interface SettingDormancy {
+  /** Machine-readable reason code for client grouping/icons. */
+  code: DormantReasonCode;
+  /** Whether the entire field value is dormant ('whole') or only a subset of unavailable relays ('partial'). */
+  extent: 'whole' | 'partial';
+  /** Parent setting/capability/pref key governing activation (e.g. 'facilityEnabled', 'apbMode', 'supportsApb'). */
+  controlledBy: string;
+  /** Concise operator-facing explanation. Never contains secret or entry-code range values. */
+  reason: string;
+  /** Underlying intended value; allowed ONLY for `relay1Time` and `relay2Time`. Never set for secrets or entry-code ranges. */
+  storedValue?: string;
+  /** When `extent === 'partial'` (or unavailable-relay `'whole'`), 0-based dormant relay indices stored in the field. */
+  dormantRelays?: number[];
+}
+```
+
+### `DormantNote`
+
+Aggregated visibility note returned in `notes[]` on Settings, Send Preview, Prefs, Email, and History replies:
+
+```ts
+export interface DormantNote {
+  scope: DormantScope;
+  code: DormantReasonCode;
+  /** Setting key, group id, or pref key (e.g. 'facilityCodes', 'apb', 'tracker', 'smtp', 'antiPassBack'). */
+  key: string;
+  /** Short human label (e.g. "Facility Codes", "Tracker 2", "Custom SMTP"). */
+  label: string;
+  /** Human-readable explanation suitable for direct rendering. Never contains secrets or entry-code ranges. */
+  message: string;
+  /** Optional list of affected child keys or relay indices for detail expansion. */
+  keys?: string[];
+}
+```
+
+### `SettingDormancyContext`
+
+Pure input context for evaluating board setting dormancy:
+
+```ts
+export interface SettingDormancyContext {
+  systemFamily: SystemFamily;
+  /** Intended non-secret setting values (key -> current string value). Secrets MUST NEVER be passed in. */
+  settings: Readonly<Record<string, string>>;
+  capabilities: GateCapabilities;
+  prefs?: {
+    tracker?: { enabled?: boolean; tracker1?: boolean; tracker2?: boolean } | null;
+    gateConfig?: { antiPassBack?: string; areaCodes?: string } | null;
+  } | null;
+  /** Optional portal capability context (DK Cloud B-4; omitted = no website context, as in GET /settings). */
+  portalAntiPassBackEnabled?: boolean;
+}
+```
+
+## Functions
+
+| Function                      | Signature                                                                                | Behavior                                                                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `settingDormancy`             | `(key: string, ctx: SettingDormancyContext) => SettingDormancy \| null`                  | Evaluates one setting key for `series30`/`series4e` or `series1812`. Returns `null` when active or for secret keys.            |
+| `collectSettingDormancyNotes` | `(ctx: SettingDormancyContext, options?: { keys?: readonly string[] }) => DormantNote[]` | Aggregates concise, deduplicated `DormantNote[]` across `options.keys` (or `Object.keys(ctx.settings)`), skipping secret keys. |
+
+## Precedence & Invariants
+
+1. **Evaluation order:** Field-level capability checks (`supportsRelay0` for `relay0*`/`holdOpenRelay0`/`relay0Elevators`, `supportsApb` / `portalAntiPassBackEnabled` for `apb*`, `supportsSecurityLevels` for `sec*tz*`/`holidaysForSecurity`, `supportsElevators` for `elevator*`/`relay*Elevators`, `supportsOutsideLineDigit` for `outsideLineDigit`) run first, followed by parent-switch checks (`apbMode`, `facilityEnabled`, `emailDisabled`, `emailAuthEnabled`, etc.), followed by per-relay availability (`supportsRelay0` before Tracker expansion checks on selected-relay fields).
+2. **Emptiness rules:** Blank strings, all-zero masks, 1812 `'-------'` day masks, `'No'` booleans, and `'Off'` mode/counter values are empty. `'0'` is also treated as empty for `relay0Time`, `emailGmtOffset`, and `emailSmtpPort`, and `'0.0.0.0'` is empty for `emailDns1`. Fields with a distinct blank form (`facilityCode1..10`, `outsideLineDigit`) treat `'0'` as a stored non-empty value.
+3. **Selected-relay splitting:** For CSV (`apbRelaysIn`, `apbRelaysOut`) and bitmask relay fields, selected relays are split into available and unavailable subsets. If both subsets are non-empty, `extent` is `'partial'` and `dormantRelays` lists the ascending 0-based unavailable relay indices. If relay `0` is unavailable, `CAPABILITY_UNSUPPORTED` (`controlledBy: 'supportsRelay0'`) takes precedence over `TRACKER_OFF`.
+4. **Secret & range safety:** `masterCode`, `password`, and `dslPassword` always return `null`. Entry-code range values (`relay*EntryCodeRangeFrom/To`) never appear in `storedValue`, `reason`, or `DormantNote.message`.
+5. **Scoped `storedValue`:** `SettingDormancy.storedValue` is populated only for `relay1Time` and `relay2Time` when Tracker locks the strike time to `0s`.
+6. **No self-reference:** A parent key never marks itself `PARENT_DISABLED`.
+
+## Cross-Language Test Vectors (`./vectors/dormancy.json`)
+
+The package publishes `vectors/dormancy.json` as a plain-string JSON subpath export (`"./vectors/dormancy.json": "./vectors/dormancy.json"`).
+
+```json
+{
+  "contractVersion": "1.7.0",
+  "vectors": [
+    {
+      "id": "apb-csv-1-2-11-partial-tracker1-off",
+      "description": "CSV apbRelaysIn '1,2,11' with Tracker 1 off marks relay 11 partial-dormant",
+      "key": "apbRelaysIn",
+      "context": { "...": "SettingDormancyContext" },
+      "expected": {
+        "code": "TRACKER_OFF",
+        "extent": "partial",
+        "controlledBy": "tracker.tracker1",
+        "dormantRelays": [11]
+      }
+    }
+  ]
+}
+```
+
+Each vector provides a `systemFamily`, `settings`, partial capability flags (six booleans normalized via `normalizeGateCapabilities`), optional `prefs` and `portalAntiPassBackEnabled`, and an `expected` projection (`null` or `{ code, extent, controlledBy, storedValue?, dormantRelays? }`, omitting prose `reason`) used to verify parity across TypeScript (`api/`, `web-ui/`), Kotlin (`android/`), and C# (`doorking-win/`).
+
+```ts
+import assert from 'node:assert/strict';
+import {
+  normalizeGateCapabilities,
+  type GateCapabilities,
+  type SystemFamily,
+} from '@rouing/doorking-protocol/contracts';
+import {
+  settingDormancy,
+  type SettingDormancy,
+  type SettingDormancyContext,
+} from '@rouing/doorking-protocol/dormancy';
+import dormancyVectors from '@rouing/doorking-protocol/vectors/dormancy.json' with { type: 'json' };
+
+interface DormancyVector {
+  id: string;
+  key: string;
+  context: {
+    systemFamily: SystemFamily;
+    settings: Record<string, string>;
+    capabilities: Partial<GateCapabilities>;
+    prefs?: SettingDormancyContext['prefs'];
+    portalAntiPassBackEnabled?: boolean;
+  };
+  expected: Omit<SettingDormancy, 'reason'> | null;
+}
+
+const vectors = dormancyVectors.vectors as unknown as readonly DormancyVector[];
+
+for (const vector of vectors) {
+  const ctx: SettingDormancyContext = {
+    systemFamily: vector.context.systemFamily,
+    settings: vector.context.settings,
+    capabilities: normalizeGateCapabilities(
+      vector.context.capabilities,
+      vector.context.systemFamily,
+    ),
+    ...(vector.context.prefs !== undefined ? { prefs: vector.context.prefs } : {}),
+    ...(vector.context.portalAntiPassBackEnabled !== undefined
+      ? { portalAntiPassBackEnabled: vector.context.portalAntiPassBackEnabled }
+      : {}),
+  };
+  const actual = settingDormancy(vector.key, ctx);
+  if (vector.expected === null) {
+    assert.equal(actual, null, vector.id);
+    continue;
+  }
+  assert.ok(actual !== null, vector.id);
+  assert.equal(actual.code, vector.expected.code, vector.id);
+  assert.equal(actual.extent, vector.expected.extent, vector.id);
+  assert.equal(actual.controlledBy, vector.expected.controlledBy, vector.id);
+  assert.equal(actual.storedValue, vector.expected.storedValue, vector.id);
+  assert.deepEqual(actual.dormantRelays, vector.expected.dormantRelays, vector.id);
+}
+```

@@ -39,6 +39,7 @@ Subpath guides, wire protocol notes, board geometry references, and contract typ
 - **DoorKing 1812 (`./series1812`, `./board-1812`):** Streams and board layout constants.
 - **Bridge hosts (`./bridge-host`):** `bridgeHost` / `serverHost` normalization and validation.
 - **Utilities & contracts (`./stream-utils`, `./contracts`):** Buffer helpers and API types.
+- **Dormancy & vectors (`./dormancy`, `./vectors/dormancy.json`):** Board setting dormancy evaluation and cross-language JSON test vectors (v1.7.0).
 
 ## Requirements
 
@@ -63,11 +64,11 @@ npm install @rouing/doorking-protocol
 Import the root entrypoint or a focused subpath:
 
 ```ts
-import { validateBridgeHost } from '@rouing/doorking-protocol/bridge-host';
-import { BOARD_1812_INFO } from '@rouing/doorking-protocol/board-1812';
+import { isValidBridgeHost } from '@rouing/doorking-protocol/bridge-host';
+import { DATA1812_SIZE } from '@rouing/doorking-protocol/board-1812';
 import type { GateCapabilities } from '@rouing/doorking-protocol/contracts';
 
-const host = validateBridgeHost('bridge.example.com');
+const validHost = isValidBridgeHost('bridge.example.com');
 ```
 
 See the [full API and subpath guide](https://doorking-protocol.docs7.io) for stream transport examples and contract definitions.
@@ -112,4 +113,4 @@ This is an independent open-source project and is not affiliated with, endorsed 
 
 Licensed under the [MIT License](LICENSE).
 
-_Last reviewed: 2026-12-31_
+_Last reviewed: 2027-01-01_

@@ -17,6 +17,7 @@ import {
   relayCommand,
   relayCommandLetter,
   sendResidentsImage,
+  series30VerifyIgnore,
   setRelayCodes,
   unpackRelays,
   type ByteStream,
@@ -40,6 +41,11 @@ const FAST: Partial<Series30Timing> = {
 
 const pattern = (size: number, seed: number): Uint8Array =>
   Uint8Array.from({ length: size }, (_, i) => (i * 31 + seed * 7 + (i >> 8)) & 0xff);
+const sendPattern = (seed: number): Uint8Array => {
+  const bytes = pattern(S30_IMAGE_SIZE, seed);
+  bytes.fill(0xff, 0xc00, 0xf80);
+  return bytes;
+};
 const u32 = (bytes: Uint8Array, at: number): number =>
   new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(at, true);
 
@@ -366,7 +372,7 @@ test("pull transactions: 'C' returns the 100,006-byte TMP.BIN, then 'X'", async 
 
 test("send residents: 'D', header with stamps at 0x15/0x19, 0xFF piece 3 (firmware < 0x32), names, 0xFF pad, phone, cards; final X", async () => {
   const board = new SimBoard();
-  const image = pattern(S30_IMAGE_SIZE, 5);
+  const image = sendPattern(5);
   const result = await sendResidentsImage(board.connect, image, {
     masterCode: '1234',
     timing: FAST,
@@ -405,10 +411,70 @@ test('send residents on firmware 0x32 includes image 0xC00-0xF80 in header piece
   assert.deepEqual(board.received.subarray(0xc00, 0xf80), image.subarray(0xc00, 0xf80));
 });
 
+test('send residents on firmware !== 0x32 refuses non-0xFF bytes at [0xC00, 0xF80) before D, while 0xBFF and 0xF80 boundaries pass', async () => {
+  // Refuses at exact start (0xC00) and end (0xF7F) of tail without writing 'D', retrying, or calling onBodyStart.
+  for (const offset of [0xc00, 0xf7f]) {
+    const board = new SimBoard();
+    board.firmware = 0x31;
+    const image = sendPattern(21);
+    image[offset] = 0x00;
+    let bodyStarted = 0;
+    await assert.rejects(
+      sendResidentsImage(board.connect, image, {
+        masterCode: '1234',
+        timing: FAST,
+        now: sendNow,
+        onBodyStart: () => {
+          bodyStarted++;
+        },
+      }),
+      (err: unknown) =>
+        err instanceof Series30Error &&
+        err.code === 'UNSUPPORTED_FIRMWARE_TAIL' &&
+        err.retryable === false &&
+        err.message === 'Board firmware 0x31 cannot store header data at 0xC00–0xF80.',
+    );
+    assert.equal(board.connects, 1, `offset 0x${offset.toString(16)} must not retry`);
+    assert.equal(board.received, null);
+    assert.equal(bodyStarted, 0);
+    const wire0 = board.wire[0];
+    assert.ok(wire0);
+    assert.equal(wire0.includes(S30.D), false, `offset 0x${offset.toString(16)} must not write D`);
+    assert.equal(wire0.at(-1), S30.E);
+  }
+
+  // Adjacent boundaries outside [0xC00, 0xF80) — 0xBFF (area-code entry 223 straddle) and 0xF80 — pass on fw !== 0x32.
+  const boundaryBoard = new SimBoard();
+  boundaryBoard.firmware = 0x31;
+  const boundaryImage = sendPattern(22);
+  boundaryImage[0xbff] = 0x42;
+  boundaryImage[0xf80] = 0x43;
+  const boundaryRes = await sendResidentsImage(boundaryBoard.connect, boundaryImage, {
+    masterCode: '1234',
+    timing: FAST,
+  });
+  assert.equal(boundaryRes.outcome, 'sent');
+  assert.ok(boundaryBoard.received);
+  assert.equal(boundaryBoard.received[0xbff], 0x42);
+  assert.equal(boundaryBoard.received[0xf80], 0x43);
+  assert.ok(boundaryBoard.received.subarray(0xc00, 0xf80).every((b) => b === 0xff));
+
+  // Verify ignore ranges remain unchanged: [0x15, 0x1D) plus [0xC00, 0xF80) for fw !== 0x32, stamps only for fw === 0x32.
+  assert.deepEqual(series30VerifyIgnore(0x31), {
+    'names.bin': [
+      [0x15, 0x1d],
+      [0xc00, 0xf80],
+    ],
+  });
+  assert.deepEqual(series30VerifyIgnore(0x32), {
+    'names.bin': [[0x15, 0x1d]],
+  });
+});
+
 test("an 'E' from the board mid-send fails the attempt (host sends 'E') and the retry sends everything again", async () => {
   const board = new SimBoard();
   board.abortSendAt = 0xf80 + 5 * 0x400;
-  const image = pattern(S30_IMAGE_SIZE, 7);
+  const image = sendPattern(7);
   const lines: string[] = [];
   const result = await sendResidentsImage(board.connect, image, {
     masterCode: '1234',
@@ -426,7 +492,7 @@ test("an 'E' from the board mid-send fails the attempt (host sends 'E') and the 
 test("a retry after a full transmission whose stamps the board reports sends 'H' instead of resending", async () => {
   const board = new SimBoard();
   board.dropFinalX = true;
-  const image = pattern(S30_IMAGE_SIZE, 8);
+  const image = sendPattern(8);
   // A fixed clock: the 'F' clock bytes are on the wire, and minute 44 is BCD 0x44, the byte of 'D'.
   const result = await sendResidentsImage(board.connect, image, {
     masterCode: '1234',
@@ -505,7 +571,7 @@ test("send: an 'E' anywhere in the board's mid-send chunk aborts the attempt", a
   board.abortSendAt = 0xf80 + 3 * 0x400;
   board.abortPrefix = [0x00, 0x11];
   const lines: string[] = [];
-  const result = await sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 9), {
+  const result = await sendResidentsImage(board.connect, sendPattern(9), {
     masterCode: '1234',
     timing: FAST,
     onStatus: (l) => lines.push(l),
@@ -519,7 +585,7 @@ test("send: DoorKing32's 22-byte status frame (0x16 at offset 16) completes the 
   const board = new SimBoard();
   const frame = Array.from({ length: 22 }, (_, i) => (i === 16 ? 0x16 : 0x30 + i));
   board.finalReply = frame;
-  const result = await sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 10), {
+  const result = await sendResidentsImage(board.connect, sendPattern(10), {
     masterCode: '1234',
     timing: FAST,
   });
@@ -535,7 +601,7 @@ test("send: an 'E' instead of the final 'X' fails the attempt at once", async ()
   const timing = { ...FAST, retryTimeoutMs: 5_000, sessionRetries: 1 };
   const started = Date.now();
   await assert.rejects(
-    sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 11), {
+    sendResidentsImage(board.connect, sendPattern(11), {
       masterCode: '1234',
       timing,
       onStatus: (l) => lines.push(l),
@@ -548,7 +614,7 @@ test("send: an 'E' instead of the final 'X' fails the attempt at once", async ()
 test("send: the final 'X' wait is at least retryTimeoutMs even when the expected wire time has already passed", async () => {
   const board = new SimBoard();
   board.finalDelayMs = 150;
-  const result = await sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 12), {
+  const result = await sendResidentsImage(board.connect, sendPattern(12), {
     masterCode: '1234',
     timing: { ...FAST, retryTimeoutMs: 400, sessionRetries: 1 },
   });
@@ -612,7 +678,7 @@ const stampedBoard = (stamp1: number, stamp2: number): SimBoard => {
 
 test('expectedStamps: a board that still reports the expected stamps is sent to', async () => {
   const board = stampedBoard(STAMPED.stamp1, STAMPED.stamp2);
-  const result = await sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 13), {
+  const result = await sendResidentsImage(board.connect, sendPattern(13), {
     masterCode: '1234',
     timing: FAST,
     expectedStamps: STAMPED,
@@ -629,7 +695,7 @@ test("expectedStamps: either stamp differing refuses with BOARD_CHANGED_OUT_OF_B
   ] as const) {
     const board = stampedBoard(stamp1, stamp2);
     await assert.rejects(
-      sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 14), {
+      sendResidentsImage(board.connect, sendPattern(14), {
         masterCode: '1234',
         timing: FAST,
         now: sendNow,
@@ -687,7 +753,7 @@ test('expectedStamps: no check when null or absent, when the board stamps are bl
   noInfo.noBoardInfo = true;
   cases.push({ name: 'no board info', board: noInfo, expectedStamps: STAMPED });
   for (const { name, board, expectedStamps } of cases) {
-    const result = await sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 15), {
+    const result = await sendResidentsImage(board.connect, sendPattern(15), {
       masterCode: '1234',
       timing: FAST,
       ...(expectedStamps !== undefined ? { expectedStamps } : {}),
@@ -706,7 +772,7 @@ test('expectedStamps: no check when null or absent, when the board stamps are bl
 test("expectedStamps: the resume case still sends 'H' though the board now reports this send's stamps", async () => {
   const board = stampedBoard(STAMPED.stamp1, STAMPED.stamp2);
   board.dropFinalX = true;
-  const result = await sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 16), {
+  const result = await sendResidentsImage(board.connect, sendPattern(16), {
     masterCode: '1234',
     timing: { ...FAST, retryTimeoutMs: 1 },
     stamp1: 1234567,
@@ -726,7 +792,7 @@ test('expectedStamps: after an attempt aborted past header piece 0, the retry se
   const board = stampedBoard(STAMPED.stamp1, STAMPED.stamp2);
   board.takesHeaderStamps = true;
   board.abortSendAt = 0xf80 + 2 * 0x400;
-  const image = pattern(S30_IMAGE_SIZE, 17);
+  const image = sendPattern(17);
   const result = await sendResidentsImage(board.connect, image, {
     masterCode: '1234',
     timing: FAST,
@@ -750,7 +816,7 @@ test('onBodyStart (UD-B9): fires once on first body write, not on stamp mismatch
   board.takesHeaderStamps = true;
   board.abortSendAt = 0xf80 + 2 * 0x400;
   let calls = 0;
-  await sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 18), {
+  await sendResidentsImage(board.connect, sendPattern(18), {
     masterCode: '1234',
     timing: FAST,
     expectedStamps: STAMPED,
@@ -764,7 +830,7 @@ test('onBodyStart (UD-B9): fires once on first body write, not on stamp mismatch
   const mismatchBoard = stampedBoard(STAMPED.stamp1, STAMPED.stamp2 + 1);
   let mismatchCalls = 0;
   await assert.rejects(
-    sendResidentsImage(mismatchBoard.connect, pattern(S30_IMAGE_SIZE, 19), {
+    sendResidentsImage(mismatchBoard.connect, sendPattern(19), {
       masterCode: '1234',
       timing: FAST,
       expectedStamps: STAMPED,
@@ -777,7 +843,7 @@ test('onBodyStart (UD-B9): fires once on first body write, not on stamp mismatch
 
   // Wire callers omitting onBodyStart work unchanged.
   const wireBoard = stampedBoard(STAMPED.stamp1, STAMPED.stamp2);
-  const wireRes = await sendResidentsImage(wireBoard.connect, pattern(S30_IMAGE_SIZE, 20), {
+  const wireRes = await sendResidentsImage(wireBoard.connect, sendPattern(20), {
     masterCode: '1234',
     timing: FAST,
     expectedStamps: STAMPED,
@@ -849,7 +915,7 @@ test('SimBoard over simulated slow half-duplex link (scaled 250 ms RTT, echo los
   assert.equal(Buffer.compare(pulled, board.image), 0);
 
   // 2. Send residents (handshake + 128 KB upload).
-  const nextImage = pattern(S30_IMAGE_SIZE, 99);
+  const nextImage = sendPattern(99);
   const sent = await sendResidentsImage(slowHalfDuplexConnect, nextImage, {
     masterCode: '1234',
     timing: SCALED_TIMING,
@@ -894,7 +960,7 @@ test('relayCommandLetter selects M/R/P/T, onProgress emits monotonic 0-100%, and
   }
 
   const sendProgress: number[] = [];
-  await sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 17), {
+  await sendResidentsImage(board.connect, sendPattern(17), {
     masterCode: '1234',
     timing: FAST,
     onProgress: (pct) => sendProgress.push(pct),
@@ -1261,7 +1327,7 @@ test('legacy HTTP status retry parity (v1.x deprecated): 403 and 409 stop retryi
 test('always-throwing onProgress during sendResidentsImage completes in one connect', async () => {
   const board = new SimBoard();
   let progressCalls = 0;
-  const result = await sendResidentsImage(board.connect, pattern(S30_IMAGE_SIZE, 42), {
+  const result = await sendResidentsImage(board.connect, sendPattern(42), {
     masterCode: '1234',
     timing: FAST,
     onProgress: () => {
@@ -1597,7 +1663,7 @@ test('R2-5: cancel arriving during cleanup preserves original error, closes once
     };
   };
   await assert.rejects(
-    sendResidentsImage(sendConnect, pattern(S30_IMAGE_SIZE, 21), {
+    sendResidentsImage(sendConnect, sendPattern(21), {
       masterCode: '1234',
       timing: FAST,
       expectedStamps: STAMPED,

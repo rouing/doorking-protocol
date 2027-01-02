@@ -115,10 +115,23 @@ test('built dist/ exports load natively under Node 26 with rewritten .js specifi
 
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- test reads this repo's package.json via import.meta.url
   const pkgRaw = await fs.readFile(new URL('../package.json', import.meta.url), 'utf8');
+  type ExportTarget = string | { import: string; types: string };
   const pkg = JSON.parse(pkgRaw) as {
-    exports: Record<string, { import: string; types: string }>;
+    exports: Record<string, ExportTarget>;
   };
+  assert.equal(pkg.exports['./vectors/dormancy.json'], './vectors/dormancy.json');
   for (const [subpath, target] of Object.entries(pkg.exports)) {
+    if (typeof target === 'string') {
+      const jsonUrl = new URL(target, new URL('../package.json', import.meta.url));
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- test reads JSON export declared in repo package.json
+      const parsed = JSON.parse(await fs.readFile(jsonUrl, 'utf8')) as {
+        contractVersion?: unknown;
+        vectors?: unknown;
+      };
+      assert.equal(typeof parsed.contractVersion, 'string', `${subpath} needs contractVersion`);
+      assert.equal(Array.isArray(parsed.vectors), true, `${subpath} needs vectors array`);
+      continue;
+    }
     const jsUrl = new URL(target.import, new URL('../package.json', import.meta.url));
     const dtsUrl = new URL(target.types, new URL('../package.json', import.meta.url));
     await fs.access(dtsUrl);
@@ -127,6 +140,8 @@ test('built dist/ exports load natively under Node 26 with rewritten .js specifi
     assert.ok(Object.keys(mod).length > 0, `Export ${subpath} should export runtime symbols`);
     if (subpath === '.') {
       assert.equal(typeof mod.normalizeGateCapabilities, 'function');
+      assert.equal(typeof mod.settingDormancy, 'function');
+      assert.equal(typeof mod.collectSettingDormancyNotes, 'function');
       assert.equal(Object.isFrozen(mod.EMPTY_RESTRICTED_CAPABILITIES), true);
     }
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- test reads built dist/ entry declared in repo package.json
@@ -258,10 +273,11 @@ test('packed tarball excludes runtime-globals.d.ts, dist/*.js has zero Node impo
   const repoRoot = fileURLToPath(new URL('..', import.meta.url));
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- reads this repo's package.json via import.meta.url
   const pkgRaw = await fs.readFile(path.join(repoRoot, 'package.json'), 'utf8');
+  type ExportTarget = string | { import: string; types: string };
   const pkg = JSON.parse(pkgRaw) as {
     name: string;
     sideEffects?: boolean;
-    exports: Record<string, { import: string; types: string }>;
+    exports: Record<string, ExportTarget>;
   };
   assert.equal(pkg.sideEffects, false);
 
@@ -282,6 +298,18 @@ test('packed tarball excludes runtime-globals.d.ts, dist/*.js has zero Node impo
       'build-only src/runtime-globals.d.ts must not be published in the tarball',
     );
     assert.equal(entries.has('package/src/index.ts'), true, 'src/ must be included for sourcemaps');
+    for (const target of Object.values(pkg.exports)) {
+      const files = typeof target === 'string' ? [target] : [target.import, target.types];
+      for (const rel of files) {
+        const tarEntry = `package/${rel.replace(/^\.\//, '')}`;
+        assert.equal(entries.has(tarEntry), true, `Missing exported file in tarball: ${tarEntry}`);
+      }
+    }
+    assert.equal(
+      entries.has('package/vectors/dormancy.json'),
+      true,
+      'vectors/dormancy.json must be included in the packed tarball',
+    );
 
     const pkgDir = path.join(tmpDir, 'consumer', 'node_modules', '@rouing', 'doorking-protocol');
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- creates isolated mkdtemp directory for unpacked tarball
@@ -317,6 +345,11 @@ test('packed tarball excludes runtime-globals.d.ts, dist/*.js has zero Node impo
     }
 
     const consumerDir = path.join(tmpDir, 'consumer');
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- writes ESM consumer package.json inside mkdtemp
+    await fs.writeFile(
+      path.join(consumerDir, 'package.json'),
+      JSON.stringify({ name: 'consumer-smoke', private: true, type: 'module' }, null, 2),
+    );
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- writes consumer smoke file inside mkdtemp
     await fs.writeFile(
       path.join(consumerDir, 'check.ts'),
@@ -325,20 +358,30 @@ test('packed tarball excludes runtime-globals.d.ts, dist/*.js has zero Node impo
         '  ProtocolError,',
         '  Series1812Error,',
         '  Series30Error,',
+        '  collectSettingDormancyNotes,',
         '  pullResidents1812,',
         '  pullResidentsImage,',
+        '  settingDormancy,',
         '  type ByteStream,',
         '  type CloudConflictItem,',
         '  type CloudRecoveryAction,',
+        '  type DormantNote,',
+        '  type DormantReasonCode,',
+        '  type DormantScope,',
         '  type GateInfo,',
         '  type Job,',
         '  type JobErrorCode,',
         '  type JobSendResult,',
         '  type SendBlocker,',
         '  type SendChange,',
+        '  type Series30ErrorCode,',
+        '  type SettingDormancy,',
+        '  type SettingDormancyContext,',
         '  type StreamFactory,',
         "} from '@rouing/doorking-protocol';",
+        "import { settingDormancy as settingDormancySubpath } from '@rouing/doorking-protocol/dormancy';",
         "import type { ByteStream as S30ByteStream } from '@rouing/doorking-protocol/series30';",
+        "import dormancyVectors from '@rouing/doorking-protocol/vectors/dormancy.json' with { type: 'json' };",
         'const factory: StreamFactory = async (signal?: AbortSignal) => {',
         '  const stream: ByteStream = {',
         '    read: async (_n, _ms, _s) => new Uint8Array(0),',
@@ -365,7 +408,15 @@ test('packed tarball excludes runtime-globals.d.ts, dist/*.js has zero Node impo
         "const _blockerSources: Equal<SendBlocker['source'], 'board_profile' | 'dk_cloud'> = true;",
         "const _blockerChange: Equal<NonNullable<SendBlocker['change']>, SendChange> = true;",
         "const _blocker: SendBlocker = { source: 'board_profile', code: 'X', message: 'm' };",
-        'void [_same, _err, _err2, _conflictKeys, _conflictKinds, _conflictBlank, _conflictNoCode, _recoveries, _errorCodes, _sendResults, _job, _overlay, _blockerSources, _blockerChange, _blocker, pullResidents1812, pullResidentsImage, factory];',
+        "const _s30Codes: Equal<Series30ErrorCode, 'BOARD_CHANGED_OUT_OF_BAND' | 'ABORTED' | 'UNSUPPORTED_FIRMWARE_TAIL'> = true;",
+        'const _dormancyFn: typeof settingDormancy = settingDormancySubpath;',
+        "const _scope: DormantScope = 'setting';",
+        "const _reason: DormantReasonCode = 'PARENT_DISABLED';",
+        "const _dormant: SettingDormancy = { code: _reason, extent: 'partial', controlledBy: 'apbMode', reason: 'r', dormantRelays: [11] };",
+        "const _note: DormantNote = { scope: _scope, code: _reason, key: 'apb', label: 'APB', message: 'm', keys: ['apbRelaysIn'] };",
+        'const _ctx: SettingDormancyContext | null = null;',
+        'const _vecVer: string = dormancyVectors.contractVersion;',
+        'void [_same, _err, _err2, _conflictKeys, _conflictKinds, _conflictBlank, _conflictNoCode, _recoveries, _errorCodes, _sendResults, _job, _overlay, _blockerSources, _blockerChange, _blocker, _s30Codes, _dormancyFn, _dormant, _note, _ctx, _vecVer, collectSettingDormancyNotes, pullResidents1812, pullResidentsImage, factory];',
         '',
       ].join('\n'),
     );
@@ -383,6 +434,7 @@ test('packed tarball excludes runtime-globals.d.ts, dist/*.js has zero Node impo
             lib: ['es2024', 'dom'],
             types: [],
             strict: true,
+            resolveJsonModule: true,
             noEmit: true,
           },
           include: ['check.ts'],
@@ -399,6 +451,7 @@ test('packed tarball excludes runtime-globals.d.ts, dist/*.js has zero Node impo
             types: ['node'],
             typeRoots: [typesDir],
             strict: true,
+            resolveJsonModule: true,
             noEmit: true,
           },
           include: ['check.ts'],

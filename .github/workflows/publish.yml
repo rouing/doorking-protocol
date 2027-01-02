@@ -53,7 +53,7 @@ jobs:
             }
             const { exports } = JSON.parse(fs.readFileSync("package.json", "utf8"));
             const missing = Object.values(exports)
-              .flatMap((t) => [t.import, t.types])
+              .flatMap((t) => (typeof t === "string" ? [t] : [t.import, t.types]))
               .map((p) => p.replace(/^\.\//, ""))
               .filter((p) => !packed.has(p));
             if (missing.length) {

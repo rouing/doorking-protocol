@@ -1,16 +1,18 @@
 ---
 title: 'Capabilities & Contracts'
-description: 'Normalize fail-closed GateCapabilities, check connection types and system families, and handle v1.5.0–v1.6.0 DK Cloud job outcomes, errors, and send blockers.'
+description: 'Normalize GateCapabilities, handle v1.5.0–v1.7.0 DK Cloud job outcomes and send blockers, and evaluate board setting dormancy with shared test vectors.'
 ---
 
 <Visibility for="agents">
 
-Critical contract invariants (`src/contracts.ts`, v1.6.0):
+Critical contract invariants (`src/contracts.ts` and `src/dormancy.ts`, v1.7.0):
 
 - Never hardcode board-family rules in clients; consume server-published `GateCapabilities`.
 - Always pass untrusted or partial capability payloads through `normalizeGateCapabilities(raw, fallbackFamily)`. Missing/invalid booleans default to `false` (including `supportsDkCloud` and `supportsLocalSerialSend`), numbers to `0`, `entryCodeDigits` to `0` unless strictly `4` or `5`, and arrays to freshly allocated `[]` copies.
 - `systemFamily` resolves in order: valid `raw?.systemFamily` -> valid `fallbackFamily` -> `'series30'` (`EMPTY_RESTRICTED_CAPABILITIES.systemFamily`).
 - `GateInfo.dkCloudEnabled` must be treated as disabled unless strictly `=== true`.
+- For setting dormancy (`./dormancy`), precedence is field-level capability -> parent switch -> per-relay availability (Relay 0 before Tracker). Never pass secrets into `SettingDormancyContext.settings`. `storedValue` is allowed ONLY for `relay1Time`/`relay2Time`, and entry-code ranges never appear in reasons or notes.
+- `./vectors/dormancy.json` (`contractVersion: "1.7.0"`) is the cross-language parity fixture for TypeScript, Kotlin, and C#.
 - `isGateSettingKind` is `@deprecated` and scheduled for removal in v2.0.0.
 
 </Visibility>
@@ -116,4 +118,30 @@ function summarizeBlockers(blockers: SendBlocker[]): string[] {
 
 `SendBlocker` distinguishes `source: 'board_profile'` (board revision/capability constraints) from `source: 'dk_cloud'` (DK Cloud overlay constraints) and optionally references the blocked `SendChange` item.
 
-See every interface, constant, and `ApiKeyScope` literal in [`./contracts`](/reference/contracts).
+## Setting Dormancy & Cross-Language Vectors (v1.7.0)
+
+Added in `v1.7.0` (2027-01-01), [`./dormancy`](/reference/dormancy) evaluates whether stored board settings are currently active or dormant ("stored, not in use") across Series 30, Series 4E, and Series 1812 gates. The same functions and types are re-exported from `.` and `./contracts`.
+
+- **Precedence:** field-level capability -> parent switch -> per-relay availability (Relay 0 before Tracker).
+- **Privacy & safety:** Secret keys (`masterCode`, `password`, `dslPassword`) always return `null`. `SettingDormancy.storedValue` is populated only for `relay1Time` and `relay2Time` when Tracker locks them to `0s`. Entry-code ranges never appear in `storedValue`, `reason`, or `DormantNote.message`.
+- **Cross-language parity:** Import `@rouing/doorking-protocol/vectors/dormancy.json` (`contractVersion: "1.7.0"`) to verify TypeScript, Kotlin, and C# implementations against the same expected `SettingDormancy` outputs.
+
+```ts
+import {
+  collectSettingDormancyNotes,
+  settingDormancy,
+  type SettingDormancyContext,
+} from '@rouing/doorking-protocol/dormancy';
+
+const ctx: SettingDormancyContext = {
+  systemFamily: 'series30',
+  settings: { apbMode: 'Active', apbRelaysIn: '1,2,11' },
+  capabilities,
+  prefs: { tracker: { enabled: true, tracker1: false, tracker2: true } },
+};
+
+const field = settingDormancy('apbRelaysIn', ctx);
+const notes = collectSettingDormancyNotes(ctx);
+```
+
+See every interface, constant, and `ApiKeyScope` literal in [`./contracts`](/reference/contracts), and every dormancy rule and vector detail in [`./dormancy`](/reference/dormancy).

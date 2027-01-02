@@ -1,6 +1,6 @@
 ---
 title: 'Subpath ./contracts'
-description: 'API reference for @rouing/doorking-protocol/contracts: connection types, GateCapabilities, GateInfo, Job, SendBlocker, and ApiKeyScope.'
+description: 'API reference for @rouing/doorking-protocol/contracts: connection types, GateCapabilities, GateInfo, Job, SendBlocker, ApiKeyScope, and dormancy re-exports.'
 ---
 
 Import path: `@rouing/doorking-protocol/contracts` (`src/contracts.ts`).
@@ -256,4 +256,20 @@ export type ApiKeyScope =
   | 'schedules:write'
   | 'cameras:read'
   | 'cameras:write';
+```
+
+## Dormancy Re-Exports (v1.7.0)
+
+Added in `v1.7.0` (2027-01-01), `./contracts` re-exports the setting dormancy API and types from [`./dormancy`](/reference/dormancy):
+
+```ts
+export {
+  collectSettingDormancyNotes,
+  settingDormancy,
+  type DormantNote,
+  type DormantReasonCode,
+  type DormantScope,
+  type SettingDormancy,
+  type SettingDormancyContext,
+} from './dormancy.ts';
 ```
